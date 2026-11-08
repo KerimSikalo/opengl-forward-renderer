@@ -1,0 +1,3 @@
+[submodule "external/prs-erosion"]
+	path = external/prs-erosion
+	url = https://github.com/A1jichF/PRS-Project.git

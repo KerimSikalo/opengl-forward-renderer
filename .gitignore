@@ -1,6 +1,7 @@
 .cache
 /external/*
 !/external/glad
+!/external/prs-erosion
 /build/*
 compile_commands.json
 .vscode
