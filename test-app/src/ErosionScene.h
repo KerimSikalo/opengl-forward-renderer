@@ -1,0 +1,81 @@
+#pragma once
+
+#include "scene/Scene.h"
+#include "terrain/TerrainData.h"
+#include "core/Material.h"
+#include "core/Primitives.h"
+
+#include "erosion/Simulation.h"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+class MeshBuffer;
+class ShaderProgram;
+
+/// Real-time hydraulic erosion on top of the procedural terrain.
+///
+/// The initial heightfield comes from TerrainGenerator (with its own droplet
+/// erosion disabled). The simulation itself is the PRS-Project `erosion`
+/// library: virtual pipe shallow-water model (Mei et al. 2007) with erosion,
+/// deposition, sediment transport and evaporation. Every frame the scene runs a
+/// few simulation steps, copies terrain heights back into the heightfield,
+/// rebuilds normals/material zones and rewrites the terrain and water VBOs.
+class ErosionScene : public Scene
+{
+public:
+    bool Setup();
+    void OnUpdate(float deltaTime, IInputProvider& input) override;
+    bool HasTerrainTab() const override { return true; }
+    void OnTerrainTabUI() override;
+
+private:
+    void ResetSimulation();
+    void RebuildMeshes(bool recreateBuffers);
+    void UpdateTerrainVertices();
+    void UpdateWaterVertices();
+    void ApplyMaterialUniforms() const;
+
+    // ── Terrain generation (initial state) ───────────────────────────────────
+    TerrainGenerationSettings     m_genSettings;
+    TerrainClassificationSettings m_classSettings;
+    TerrainHeightfield            m_heightfield;
+    TerrainMeshData               m_meshData;
+    int                           m_gridSize = 256;
+    int                           m_seed     = 42;
+
+    // ── Simulation ───────────────────────────────────────────────────────────
+    std::unique_ptr<erosion::Simulation> m_sim;
+    erosion::Params                      m_params;
+    bool                                 m_running       = true;
+    int                                  m_stepsPerFrame = 4;
+    double                               m_material0     = 0.0;
+
+    // ── GPU objects ──────────────────────────────────────────────────────────
+    std::shared_ptr<ShaderProgram>    m_terrainShader;
+    std::shared_ptr<ShaderProgram>    m_waterShader;
+    std::shared_ptr<Material>         m_terrainMaterial;
+    std::unique_ptr<MaterialInstance> m_terrainInstance;
+    std::unique_ptr<MeshBuffer>       m_terrainBuffer;
+    std::unique_ptr<MeshBuffer>       m_waterBuffer;
+    std::vector<VertexPC>             m_waterVertices;
+    size_t                            m_terrainIndex = 0;
+    size_t                            m_waterIndex   = 0;
+    bool                              m_objectsAdded = false;
+
+    // ── Display ──────────────────────────────────────────────────────────────
+    bool  m_showWater      = true;
+    float m_minWaterDepth  = 0.2f;  ///< Thinner water (rain film) is hidden under the terrain
+    float m_deepWaterDepth = 3.0f;  ///< Depth at which the water colour is darkest
+    float m_fogDensity     = 0.0015f;
+    glm::vec3 m_fogColor   {0.58f, 0.65f, 0.78f};
+
+    // ── Camera ───────────────────────────────────────────────────────────────
+    glm::vec3 m_playerPos{0.0f, 0.0f, 0.0f};
+    glm::vec3 m_moveDirXZ{0.0f, 0.0f, 0.0f};
+
+    // ── Stats (last frame) ───────────────────────────────────────────────────
+    double m_simMsPerStep = 0.0;
+    double m_meshMs       = 0.0;
+};

@@ -23,5 +23,8 @@ namespace TerrainMeshBuilder
     /// The vertex layout matches VertexPNT: location 0=position, 1=normal,
     /// 2=uv, 3=tangent — the same layout used by mesh.vert so the terrain
     /// renders through the standard forward pass with no shader changes.
-    [[nodiscard]] std::unique_ptr<MeshBuffer> UploadMeshData(const TerrainMeshData& meshData);
+    /// @param usage GL_STATIC_DRAW for a mesh built once; GL_DYNAMIC_DRAW when the
+    ///              vertices are rewritten every frame via MeshBuffer::UpdateVertices.
+    [[nodiscard]] std::unique_ptr<MeshBuffer> UploadMeshData(const TerrainMeshData& meshData,
+                                                             GLenum usage = GL_STATIC_DRAW);
 }

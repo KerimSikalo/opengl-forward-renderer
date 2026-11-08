@@ -5,6 +5,7 @@
 
 #include "BistroScene.h"
 #include "CapturePresetScene.h"
+#include "ErosionScene.h"
 #include "TerrainScene.h"
 
 int main()
@@ -18,6 +19,7 @@ int main()
         return -1;
     }
 
+    ErosionScene erosionScene;
     TerrainScene terrainScene;
     BistroScene bistroScene;
     CapturePresetScene captureBaseline(CapturePresetKind::Baseline);
@@ -25,6 +27,7 @@ int main()
     CapturePresetScene captureMaterialSweep(CapturePresetKind::MaterialSweep);
     CapturePresetScene captureCulling(CapturePresetKind::CullingTest);
 
+    bool erosionOk = erosionScene.Setup();
     bool terrainOk = terrainScene.Setup();
     bool bistroOk = bistroScene.Setup();
     bool captureBaselineOk = captureBaseline.Setup();
@@ -32,6 +35,8 @@ int main()
     bool captureMaterialSweepOk = captureMaterialSweep.Setup();
     bool captureCullingOk = captureCulling.Setup();
 
+    if (!erosionOk)
+        spdlog::error("[TestApp] ErosionScene::Setup() failed");
     if (!terrainOk)
         spdlog::error("[TestApp] TerrainScene::Setup() failed");
     if (!bistroOk)
@@ -46,6 +51,7 @@ int main()
         spdlog::error("[TestApp] Capture culling setup failed");
 
     std::vector<Scene*> scenes;
+    if (erosionOk) scenes.push_back(&erosionScene);
     if (terrainOk) scenes.push_back(&terrainScene);
     if (bistroOk) scenes.push_back(&bistroScene);
     if (captureBaselineOk) scenes.push_back(&captureBaseline);

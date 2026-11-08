@@ -27,7 +27,26 @@ add_executable(${PROJECT_NAME}
         src/BistroScene.cpp
         src/TerrainScene.h
         src/TerrainScene.cpp
+        src/ErosionScene.h
+        src/ErosionScene.cpp
 )
+
+# ── PRS-Project erosion simulation (git submodule) ───────────────────────────
+# Renderer-independent library: virtual pipe shallow water + hydraulic erosion.
+# Override the path to use a local checkout, e.g.
+#   cmake -S . -B build -DPRS_EROSION_DIR=../PRS-Project
+set(PRS_EROSION_DIR "${CMAKE_SOURCE_DIR}/external/prs-erosion" CACHE PATH
+    "Path to the PRS-Project repository (erosion library)")
+if(NOT EXISTS "${PRS_EROSION_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR
+        "PRS erosion library not found at '${PRS_EROSION_DIR}'.\n"
+        "Run: git submodule update --init --recursive\n"
+        "or configure with -DPRS_EROSION_DIR=<path to PRS-Project>.")
+endif()
+set(PRS_BUILD_APPS  OFF CACHE BOOL "" FORCE)
+set(PRS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory("${PRS_EROSION_DIR}" "${CMAKE_BINARY_DIR}/prs-erosion")
+target_link_libraries(${PROJECT_NAME} PRIVATE erosion)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
         RendererLib

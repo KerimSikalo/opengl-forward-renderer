@@ -117,7 +117,7 @@ TerrainMeshData BuildMeshData(const TerrainHeightfield& heightfield)
     return result;
 }
 
-std::unique_ptr<MeshBuffer> UploadMeshData(const TerrainMeshData& meshData)
+std::unique_ptr<MeshBuffer> UploadMeshData(const TerrainMeshData& meshData, GLenum usage)
 {
     if (!meshData.IsValid())
     {
@@ -146,7 +146,7 @@ std::unique_ptr<MeshBuffer> UploadMeshData(const TerrainMeshData& meshData)
         meshData.indices.data(),
         static_cast<GLsizei>(meshData.indices.size()),
         layout,
-        GL_STATIC_DRAW);
+        usage);
 
     AABB bounds;
     bounds.min = meshData.bounds.min;
