@@ -12,7 +12,7 @@ this codebase.
 The short version, once prerequisites are installed ([details](./docs/setup.md#1-prerequisites)):
 
 ```bash
-git clone <repository-url> ForwardRenderer
+git clone --recursive <repository-url> ForwardRenderer   # --recursive: erosion submodule
 cd ForwardRenderer
 ./build.sh      # Linux/macOS/Git Bash - Release by default
 # or
@@ -28,6 +28,7 @@ build.bat       # Windows - Release by default
 | :------- | :------- |
 | [docs/setup.md](./docs/setup.md) | **Start here.** Prerequisites, CMake configuration, build, first run, troubleshooting. |
 | [docs/scenes.md](./docs/scenes.md) | Every demo scene: purpose, controls, what a correct run looks like. |
+| [docs/erosion.md](./docs/erosion.md) | Erosion scene: PRS-Project submodule, per-frame flow, controls. |
 | [docs/architecture.md](./docs/architecture.md) | Renderer core, resources, shaders, materials, scene submission, lighting/shadows, post-processing, diagnostics, per-frame flow. |
 | [docs/materials.md](./docs/materials.md) | PBR parameters, texture slots, sRGB/linear policy, normal-map conventions, fallbacks. |
 | [docs/assets.md](./docs/assets.md) | Asset folder layout, naming conventions, `.mat` file schema. |
