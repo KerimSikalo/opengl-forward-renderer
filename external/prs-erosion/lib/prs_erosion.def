@@ -1,0 +1,27 @@
+EXPORTS
+    prs_erosion_add_source @1
+    prs_erosion_api_version @2
+    prs_erosion_bedrock @3
+    prs_erosion_cell_size @4
+    prs_erosion_clear_sources @5
+    prs_erosion_create @6
+    prs_erosion_default_params @7
+    prs_erosion_default_river_settings @8
+    prs_erosion_destroy @9
+    prs_erosion_get_params @10
+    prs_erosion_get_stats @11
+    prs_erosion_height @12
+    prs_erosion_last_error @13
+    prs_erosion_reset @14
+    prs_erosion_sediment @15
+    prs_erosion_set_bedrock @16
+    prs_erosion_set_params @17
+    prs_erosion_set_soil_depth @18
+    prs_erosion_set_uniform_soil @19
+    prs_erosion_setup_river @20
+    prs_erosion_step @21
+    prs_erosion_terrain @22
+    prs_erosion_velocity_x @23
+    prs_erosion_velocity_y @24
+    prs_erosion_water @25
+    prs_erosion_width @26

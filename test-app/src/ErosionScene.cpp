@@ -86,7 +86,15 @@ bool ErosionScene::Setup()
     spdlog::info("[ErosionScene] Setting up");
     SetSceneName("Erosion (PRS)");
 
-    m_terrainShader = AssetImporter::LoadShader("assets/shaders/terrain.vert", "assets/shaders/terrain.frag");
+    // Stock terrain shading plus a bare-rock tint; falls back to the stock
+    // shader (no tint) if the wrapper does not compile.
+    m_terrainShader = AssetImporter::LoadShader("assets/shaders/terrain.vert", "assets/shaders/erosion_terrain.frag");
+    m_hasRockShader = m_terrainShader && m_terrainShader->IsValid();
+    if (!m_hasRockShader)
+    {
+        spdlog::warn("[ErosionScene] erosion_terrain.frag failed to load - bare rock will not be tinted");
+        m_terrainShader = AssetImporter::LoadShader("assets/shaders/terrain.vert", "assets/shaders/terrain.frag");
+    }
     m_waterShader   = AssetImporter::LoadShader("assets/shaders/basic.vert", "assets/shaders/basic.frag");
     if (!m_terrainShader || !m_terrainShader->IsValid() || !m_waterShader || !m_waterShader->IsValid())
     {
@@ -128,6 +136,11 @@ bool ErosionScene::Setup()
     prs_erosion_default_params(&m_params);
     m_params.rainRate = 0.005f;
 
+    // River scenario: lift the valley so its floor is above the palette's
+    // water/sand height bands (those are meant for a sea-level water plane).
+    prs_erosion_default_river_settings(&m_river);
+    m_river.baseHeight = 0.14f * m_genSettings.heightScale;
+
     ResetSimulation();
     spdlog::info("[ErosionScene] Setup complete");
     return true;
@@ -158,11 +171,74 @@ void ErosionScene::ResetSimulation()
         spdlog::error("[ErosionScene] prs_erosion_create failed: {}", prs_erosion_last_error());
         return;
     }
+    if (m_riverMode)
+    {
+        // The scenario brings its own terrain, bedrock (bare channel) and source.
+        m_river.soilDepth = m_soilDepth;
+        if (!prs_erosion_setup_river(m_sim.get(), &m_river))
+            spdlog::error("[ErosionScene] prs_erosion_setup_river failed: {}", prs_erosion_last_error());
+    }
+    else
+    {
+        ApplyBedrock();
+    }
+
     PrsErosionStats stats{};
     prs_erosion_get_stats(m_sim.get(), &stats);
     m_material0 = stats.totalMaterial;
 
+    SyncHeightfieldFromSimulation();
     RebuildMeshes(/*recreateBuffers=*/true);
+}
+
+void ErosionScene::ApplyBedrock()
+{
+    switch (m_bedrockMode)
+    {
+    case BedrockUniformSoil:
+        prs_erosion_set_uniform_soil(m_sim.get(), m_soilDepth);
+        break;
+    case BedrockRockMask:
+    {
+        // Follow the generator's rock mask: no soil where it marks rock,
+        // the full soil depth where it marks none.
+        std::vector<float> depth(m_heightfield.samples.size());
+        for (std::size_t i = 0; i < depth.size(); ++i)
+        {
+            const float rock = glm::smoothstep(0.25f, 0.60f, m_heightfield.samples[i].rockMask);
+            depth[i] = m_soilDepth * (1.0f - rock);
+        }
+        prs_erosion_set_soil_depth(m_sim.get(), depth.data());
+        break;
+    }
+    default:
+        prs_erosion_set_bedrock(m_sim.get(), nullptr);
+        break;
+    }
+}
+
+void ErosionScene::SyncHeightfieldFromSimulation()
+{
+    // Simulation heights -> heightfield -> normals, slope, material zones.
+    const float* b  = prs_erosion_terrain(m_sim.get());
+    const float* r  = prs_erosion_bedrock(m_sim.get());
+    const float  hs = m_genSettings.heightScale;
+    for (std::size_t i = 0; i < m_heightfield.samples.size(); ++i)
+    {
+        m_heightfield.samples[i].height           = b[i];
+        m_heightfield.samples[i].normalizedHeight = b[i] / hs;
+    }
+    TerrainGenerator::RebuildDerivedData(m_heightfield, m_classSettings);
+
+    // Bare-rock mask for erosion_terrain.frag, carried in rockSuitability:
+    // 1 where the soil is gone, fading to 0 over the first 0.25 units of soil.
+    for (std::size_t i = 0; i < m_heightfield.samples.size(); ++i)
+    {
+        float bare = 0.0f;
+        if (m_showBareRock && r[i] > PRS_EROSION_NO_BEDROCK)
+            bare = 1.0f - glm::smoothstep(0.02f, 0.25f, b[i] - r[i]);
+        m_heightfield.samples[i].rockSuitability = bare;
+    }
 }
 
 void ErosionScene::RebuildMeshes(bool recreateBuffers)
@@ -225,15 +301,7 @@ void ErosionScene::RebuildMeshes(bool recreateBuffers)
 
 void ErosionScene::UpdateTerrainVertices()
 {
-    // Simulation heights -> heightfield -> normals, slope, material zones -> mesh.
-    const float* b  = prs_erosion_terrain(m_sim.get());
-    const float  hs = m_genSettings.heightScale;
-    for (std::size_t i = 0; i < m_heightfield.samples.size(); ++i)
-    {
-        m_heightfield.samples[i].height           = b[i];
-        m_heightfield.samples[i].normalizedHeight = b[i] / hs;
-    }
-    TerrainGenerator::RebuildDerivedData(m_heightfield, m_classSettings);
+    SyncHeightfieldFromSimulation();
     m_meshData = TerrainMeshBuilder::BuildMeshData(m_heightfield);
     UploadVertices(m_terrainVbo, m_meshData.vertices.data(),
         static_cast<GLsizeiptr>(m_meshData.vertices.size() * sizeof(TerrainVertex)));
@@ -280,6 +348,8 @@ void ErosionScene::ApplyMaterialUniforms() const
     m_terrainShader->SetUniform("u_HeightScale", m_genSettings.heightScale);
     m_terrainShader->SetUniform("u_FogDensity",  m_fogDensity);
     m_terrainShader->SetUniform("u_FogColor",    m_fogColor);
+    if (m_hasRockShader)
+        m_terrainShader->SetUniform("u_BareRockStrength", m_showBareRock ? 1.0f : 0.0f);
     ShaderProgram::Unbind();
 }
 
@@ -380,6 +450,63 @@ void ErosionScene::OnTerrainTabUI()
         ImGui::Spacing();
     }
 
+    // ── Bedrock ──────────────────────────────────────────────────────────────
+    if (SectionHeader("Bedrock"))
+    {
+        // Where the rock is. Changing it restarts the simulation, because the
+        // rock is defined relative to the initial terrain.
+        ImGui::BeginDisabled(m_riverMode);
+        static const char* kModes[] = {"None", "Uniform soil layer", "Generator rock mask"};
+        if (ImGui::Combo("Rock##b", &m_bedrockMode, kModes, IM_ARRAYSIZE(kModes)))
+            ResetSimulation();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("None: everything can erode.\n"
+                              "Uniform soil layer: rock follows the terrain under a soil layer.\n"
+                              "Generator rock mask: bare rock where the terrain generator marks rock.\n"
+                              "(The river scenario defines its own rock.)");
+
+        ImGui::SliderFloat("Soil depth##b", &m_soilDepth, 0.0f, 5.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit() && (m_riverMode || m_bedrockMode != BedrockNone))
+            ResetSimulation();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Soil thickness above the rock. Erosion stops when it reaches the rock.");
+
+        ImGui::SliderFloat("Rock erodibility##b", &m_params.rockErodibility, 0.0f, 1.0f, "%.3f",
+                           ImGuiSliderFlags_Logarithmic);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("0 = rock never erodes; 0.05 = 20x slower than soil; 1 = same as soil.");
+
+        ImGui::Checkbox("Highlight bare rock##b", &m_showBareRock);
+
+        ImGui::Spacing();
+        if (ImGui::Button(m_riverMode ? "Back to terrain##b" : "River scenario##b", ImVec2(-1, 0)))
+        {
+            m_riverMode = !m_riverMode;
+            if (m_riverMode)
+            {
+                // The river is fed by its source only, so the channel stays readable.
+                m_rainBeforeRiver = m_params.rainRate;
+                m_params.rainRate = 0.0f;
+            }
+            else
+            {
+                m_params.rainRate = m_rainBeforeRiver;
+            }
+            ResetSimulation();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Valley with a meandering bare-rock channel, a source at the top\n"
+                              "and a basin at the bottom where the water collects.");
+        if (m_riverMode)
+        {
+            ImGui::SliderFloat("River source##b", &m_river.sourceRate, 0.1f, 2.0f, "%.2f");
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                ResetSimulation();
+        }
+        ImGui::Spacing();
+    }
+
     // ── Stats ────────────────────────────────────────────────────────────────
     if (SectionHeader("Stats") && m_sim)
     {
@@ -398,6 +525,11 @@ void ErosionScene::OnTerrainTabUI()
         Row("Sim time",     "%.1f s", st.simTime);
         Row("Water volume", "%.3e", st.totalWater);
         Row("Material drift", "%+.2e", m_material0 > 0.0 ? (material - m_material0) / m_material0 : 0.0);
+        if (st.rockCells > 0)
+        {
+            Row("Bare rock",   "%.1f %%", 100.0 * static_cast<double>(st.bareRockCells) / cells);
+            Row("Soil volume", "%.3e", st.soilVolume);
+        }
         ImGui::PopStyleColor();
         ImGui::Spacing();
     }

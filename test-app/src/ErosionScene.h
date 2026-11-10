@@ -26,6 +26,12 @@ class ShaderProgram;
 /// heightfield, rebuilds normals/material zones and rewrites the terrain and
 /// water VBOs.
 ///
+/// Bedrock: the simulation can keep a rock layer under the terrain that water
+/// cannot erode. The scene chooses where the rock is (nowhere, under a uniform
+/// soil layer, or following the generator's rock mask), offers a "river"
+/// scenario with a bare-rock channel, and tints exposed rock grey through
+/// erosion_terrain.frag (a thin wrapper around the stock terrain shader).
+///
 /// The scene uses only the existing renderer API (no engine changes): the
 /// vertex buffers are rewritten with glBufferSubData on the VBO ids read from
 /// each MeshBuffer's VAO.
@@ -39,6 +45,8 @@ public:
 
 private:
     void ResetSimulation();
+    void ApplyBedrock();
+    void SyncHeightfieldFromSimulation();
     void RebuildMeshes(bool recreateBuffers);
     void UpdateTerrainVertices();
     void UpdateWaterVertices();
@@ -63,6 +71,14 @@ private:
     int                                     m_stepsPerFrame = 4;
     double                                  m_material0     = 0.0;
 
+    // ── Bedrock and scenario ─────────────────────────────────────────────────
+    enum BedrockMode { BedrockNone = 0, BedrockUniformSoil, BedrockRockMask };
+    int              m_bedrockMode  = BedrockNone;
+    float            m_soilDepth    = 1.0f;  ///< Soil thickness above the rock (world units)
+    bool             m_riverMode    = false; ///< River scenario replaces the generated terrain
+    PrsRiverSettings m_river{};
+    float            m_rainBeforeRiver = 0.0f;
+
     // ── GPU objects ──────────────────────────────────────────────────────────
     std::shared_ptr<ShaderProgram>    m_terrainShader;
     std::shared_ptr<ShaderProgram>    m_waterShader;
@@ -79,6 +95,8 @@ private:
 
     // ── Display ──────────────────────────────────────────────────────────────
     bool  m_showWater      = true;
+    bool  m_showBareRock   = true;  ///< Tint exposed bedrock grey
+    bool  m_hasRockShader  = false; ///< erosion_terrain.frag loaded (else stock terrain.frag)
     float m_minWaterDepth  = 0.2f;  ///< Thinner water (rain film) is hidden under the terrain
     float m_deepWaterDepth = 3.0f;  ///< Depth at which the water colour is darkest
     float m_fogDensity     = 0.0015f;
