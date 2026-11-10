@@ -58,12 +58,6 @@ public:
     /// - non-indexed -> glDrawArrays(primitiveMode, ...)
     void Draw(GLenum primitiveMode = GL_TRIANGLES) const;
 
-    /// Overwrites vertex data in the existing VBO (glBufferSubData), e.g. for a
-    /// mesh whose positions change every frame. The layout and vertex count stay
-    /// the same, so @p size must not exceed the buffer size given at creation.
-    /// For frequent updates create the mesh with GL_DYNAMIC_DRAW.
-    void UpdateVertices(const void* data, GLsizeiptr size, GLintptr offset = 0);
-
     [[nodiscard]] GLsizei GetVertexCount() const { return m_vertexCount; }
     [[nodiscard]] GLsizei GetIndexCount() const { return m_indexCount; }
     [[nodiscard]] bool IsIndexed() const { return m_isIndexed; }

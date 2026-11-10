@@ -11,9 +11,6 @@
 #include "terrain/TerrainMeshBuilder.h"
 #include "ui/UITheme.h"
 
-#include "erosion/Diagnostics.h"
-#include "erosion/Grid.h"
-
 #include <imgui.h>
 #include <spdlog/spdlog.h>
 #include <glm/glm.hpp>
@@ -47,6 +44,39 @@ AABB DynamicBounds(const TerrainGenerationSettings& s)
     b.min = {-0.5f * s.worldWidth, -s.heightScale, -0.5f * s.worldHeight};
     b.max = { 0.5f * s.worldWidth, 2.0f * s.heightScale, 0.5f * s.worldHeight};
     return b;
+}
+
+// TerrainVertex layout, same as TerrainMeshBuilder::UploadMeshData (which only
+// creates GL_STATIC_DRAW buffers, so the scene creates its own dynamic one).
+VertexLayout TerrainVertexLayout()
+{
+    return VertexLayout({
+        { 0, 3, GL_FLOAT, GL_FALSE }, // position
+        { 1, 3, GL_FLOAT, GL_FALSE }, // normal
+        { 2, 2, GL_FLOAT, GL_FALSE }, // uv
+        { 3, 4, GL_FLOAT, GL_FALSE }, // tangent
+        { 4, 4, GL_FLOAT, GL_FALSE }, // materialZone, mountainMask, grassSuitable, treeSuitable
+        { 5, 1, GL_FLOAT, GL_FALSE }, // rockSuitable
+    });
+}
+
+// MeshBuffer has no public way to rewrite its vertices. Its VBO is the source
+// of vertex attribute 0 in the mesh's VAO, so the id can be read from there
+// once and then updated with glBufferSubData every frame.
+GLuint VertexBufferId(const MeshBuffer& mesh)
+{
+    mesh.Bind();
+    GLint vbo = 0;
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &vbo);
+    mesh.Unbind();
+    return static_cast<GLuint>(vbo);
+}
+
+void UploadVertices(GLuint vbo, const void* data, GLsizeiptr size)
+{
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, size, data);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
 } // namespace
@@ -85,9 +115,17 @@ bool ErosionScene::Setup()
             .Name("Sun")
             .Build());
 
+    if (prs_erosion_api_version() != PRS_EROSION_API_VERSION)
+    {
+        spdlog::error("[ErosionScene] prs_erosion.dll API version {} does not match header version {}",
+                      prs_erosion_api_version(), PRS_EROSION_API_VERSION);
+        return false;
+    }
+
     // Simulation defaults for the demo: light steady rain, everything else from
-    // erosion::Params. Rain/evaporation equilibrium on flat ground is rain / Ke
+    // the library defaults. Rain/evaporation equilibrium on flat ground is rain / Ke
     // (0.005 / 0.015 = 0.33 m), so the terrain does not flood.
+    prs_erosion_default_params(&m_params);
     m_params.rainRate = 0.005f;
 
     ResetSimulation();
@@ -110,12 +148,19 @@ void ErosionScene::ResetSimulation()
     const int   W        = static_cast<int>(m_heightfield.width);
     const int   H        = static_cast<int>(m_heightfield.height);
     const float cellSize = m_genSettings.worldWidth / static_cast<float>(W - 1); // matches TerrainMeshBuilder
-    erosion::Grid grid(W, H, cellSize);
-    for (std::size_t i = 0; i < grid.cellCount(); ++i)
-        grid.b[i] = m_heightfield.samples[i].height;
+    std::vector<float> terrain(static_cast<std::size_t>(W) * H);
+    for (std::size_t i = 0; i < terrain.size(); ++i)
+        terrain[i] = m_heightfield.samples[i].height;
 
-    m_sim       = std::make_unique<erosion::Simulation>(std::move(grid), m_params);
-    m_material0 = erosion::totalMaterial(m_sim->grid());
+    m_sim.reset(prs_erosion_create(W, H, cellSize, terrain.data(), &m_params));
+    if (!m_sim)
+    {
+        spdlog::error("[ErosionScene] prs_erosion_create failed: {}", prs_erosion_last_error());
+        return;
+    }
+    PrsErosionStats stats{};
+    prs_erosion_get_stats(m_sim.get(), &stats);
+    m_material0 = stats.totalMaterial;
 
     RebuildMeshes(/*recreateBuffers=*/true);
 }
@@ -126,13 +171,16 @@ void ErosionScene::RebuildMeshes(bool recreateBuffers)
 
     if (recreateBuffers)
     {
-        m_terrainBuffer = TerrainMeshBuilder::UploadMeshData(m_meshData, GL_DYNAMIC_DRAW);
-        if (!m_terrainBuffer)
-        {
-            spdlog::error("[ErosionScene] Failed to upload terrain mesh");
-            return;
-        }
+        m_terrainBuffer = std::make_unique<MeshBuffer>(
+            m_meshData.vertices.data(),
+            static_cast<GLsizeiptr>(m_meshData.vertices.size() * sizeof(TerrainVertex)),
+            static_cast<GLsizei>(m_meshData.vertices.size()),
+            m_meshData.indices.data(),
+            static_cast<GLsizei>(m_meshData.indices.size()),
+            TerrainVertexLayout(),
+            GL_DYNAMIC_DRAW);
         m_terrainBuffer->SetLocalBounds(DynamicBounds(m_genSettings));
+        m_terrainVbo = VertexBufferId(*m_terrainBuffer);
 
         // Water uses the same grid topology (indices) with VertexPC vertices.
         m_waterVertices.assign(m_meshData.vertices.size(), VertexPC{});
@@ -146,6 +194,7 @@ void ErosionScene::RebuildMeshes(bool recreateBuffers)
             PrimitiveMeshData::CreateLayout(),
             GL_DYNAMIC_DRAW);
         m_waterBuffer->SetLocalBounds(DynamicBounds(m_genSettings));
+        m_waterVbo = VertexBufferId(*m_waterBuffer);
 
         RenderItem terrain;
         terrain.mesh                = m_terrainBuffer.get();
@@ -177,24 +226,25 @@ void ErosionScene::RebuildMeshes(bool recreateBuffers)
 void ErosionScene::UpdateTerrainVertices()
 {
     // Simulation heights -> heightfield -> normals, slope, material zones -> mesh.
-    const erosion::Grid& g  = m_sim->grid();
-    const float          hs = m_genSettings.heightScale;
-    for (std::size_t i = 0; i < g.cellCount(); ++i)
+    const float* b  = prs_erosion_terrain(m_sim.get());
+    const float  hs = m_genSettings.heightScale;
+    for (std::size_t i = 0; i < m_heightfield.samples.size(); ++i)
     {
-        m_heightfield.samples[i].height           = g.b[i];
-        m_heightfield.samples[i].normalizedHeight = g.b[i] / hs;
+        m_heightfield.samples[i].height           = b[i];
+        m_heightfield.samples[i].normalizedHeight = b[i] / hs;
     }
     TerrainGenerator::RebuildDerivedData(m_heightfield, m_classSettings);
     m_meshData = TerrainMeshBuilder::BuildMeshData(m_heightfield);
-    m_terrainBuffer->UpdateVertices(m_meshData.vertices.data(),
+    UploadVertices(m_terrainVbo, m_meshData.vertices.data(),
         static_cast<GLsizeiptr>(m_meshData.vertices.size() * sizeof(TerrainVertex)));
 }
 
 void ErosionScene::UpdateWaterVertices()
 {
-    const erosion::Grid& g  = m_sim->grid();
-    const int            W  = g.width;
-    const int            H  = g.height;
+    const float*         b  = prs_erosion_terrain(m_sim.get());
+    const float*         dw = prs_erosion_water(m_sim.get());
+    const int            W  = prs_erosion_width(m_sim.get());
+    const int            H  = prs_erosion_height(m_sim.get());
     const float          ww = m_genSettings.worldWidth;
     const float          wh = m_genSettings.worldHeight;
 
@@ -205,13 +255,13 @@ void ErosionScene::UpdateWaterVertices()
     {
         for (int x = 0; x < W; ++x)
         {
-            const std::size_t i = g.idx(x, z);
-            const float       d = g.d[i];
+            const std::size_t i = static_cast<std::size_t>(z) * W + x;
+            const float       d = dw[i];
             VertexPC&         v = m_waterVertices[i];
             v.position.x = (static_cast<float>(x) / static_cast<float>(W - 1) - 0.5f) * ww;
             v.position.z = (static_cast<float>(z) / static_cast<float>(H - 1) - 0.5f) * wh;
             // Dry (or almost dry) cells sink below the terrain so they are hidden.
-            v.position.y = d > m_minWaterDepth ? g.b[i] + d : g.b[i] - 1.0f;
+            v.position.y = d > m_minWaterDepth ? b[i] + d : b[i] - 1.0f;
             const float t = std::clamp(d / m_deepWaterDepth, 0.0f, 1.0f);
             v.color = glm::mix(shallow, deep, std::sqrt(t));
         }
@@ -243,9 +293,9 @@ void ErosionScene::OnUpdate(float deltaTime, IInputProvider& input)
 
     if (m_running)
     {
-        m_sim->params() = m_params;
+        prs_erosion_set_params(m_sim.get(), &m_params);
         const auto t0 = Clock::now();
-        m_sim->run(m_stepsPerFrame);
+        prs_erosion_step(m_sim.get(), m_stepsPerFrame);
         m_simMsPerStep = MsSince(t0) / std::max(1, m_stepsPerFrame);
     }
 
@@ -254,7 +304,7 @@ void ErosionScene::OnUpdate(float deltaTime, IInputProvider& input)
     if (m_showWater)
     {
         UpdateWaterVertices();
-        m_waterBuffer->UpdateVertices(m_waterVertices.data(),
+        UploadVertices(m_waterVbo, m_waterVertices.data(),
             static_cast<GLsizeiptr>(m_waterVertices.size() * sizeof(VertexPC)));
     }
     m_meshMs = MsSince(t1);
@@ -279,7 +329,7 @@ void ErosionScene::OnTerrainTabUI()
             m_running = !m_running;
         ImGui::SameLine();
         if (ImGui::Button("Step##sim", ImVec2(60, 0)) && m_sim)
-            m_sim->run(1);
+            prs_erosion_step(m_sim.get(), 1);
         ImGui::SameLine();
         if (ImGui::Button("Reset##sim", ImVec2(-1, 0)))
             ResetSimulation();
@@ -315,33 +365,38 @@ void ErosionScene::OnTerrainTabUI()
     // ── Erosion ──────────────────────────────────────────────────────────────
     if (SectionHeader("Erosion"))
     {
-        ImGui::Checkbox("Enabled##e", &m_params.erosionEnabled);
+        bool erosionEnabled = m_params.erosionEnabled != 0;
+        if (ImGui::Checkbox("Enabled##e", &erosionEnabled))
+            m_params.erosionEnabled = erosionEnabled ? 1 : 0;
         ImGui::SliderFloat("Kc capacity##e",   &m_params.sedimentCapacity, 0.0f, 2.0f, "%.2f");
         ImGui::SliderFloat("Ks dissolve##e",   &m_params.dissolvingRate,   0.0f, 2.0f, "%.2f");
         ImGui::SliderFloat("Kd deposit##e",    &m_params.depositionRate,   0.0f, 2.0f, "%.2f");
         ImGui::SliderFloat("Kdmax depth##e",   &m_params.maxErosionDepth,  0.0f, 2.0f, "%.2f");
-        int transport = m_params.sedimentTransport == erosion::SedimentTransport::Flux ? 0 : 1;
+        int transport = m_params.sedimentTransport == PRS_TRANSPORT_FLUX ? 0 : 1;
         static const char* kTransport[] = {"Flux (conservative)", "Semi-Lagrangian (Mei)"};
         if (ImGui::Combo("Transport##e", &transport, kTransport, IM_ARRAYSIZE(kTransport)))
-            m_params.sedimentTransport = transport == 0 ? erosion::SedimentTransport::Flux
-                                                        : erosion::SedimentTransport::SemiLagrangian;
+            m_params.sedimentTransport = transport == 0 ? PRS_TRANSPORT_FLUX
+                                                        : PRS_TRANSPORT_SEMI_LAGRANGIAN;
         ImGui::Spacing();
     }
 
     // ── Stats ────────────────────────────────────────────────────────────────
     if (SectionHeader("Stats") && m_sim)
     {
-        const erosion::Grid& g = m_sim->grid();
-        const double cells     = static_cast<double>(g.cellCount());
-        const double material  = erosion::totalMaterial(g);
+        PrsErosionStats st{};
+        prs_erosion_get_stats(m_sim.get(), &st);
+        const int    W        = prs_erosion_width(m_sim.get());
+        const int    H        = prs_erosion_height(m_sim.get());
+        const double cells    = static_cast<double>(W) * H;
+        const double material = st.totalMaterial;
         ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextMid);
-        Row("Grid",         "%d x %d", g.width, g.height);
+        Row("Grid",         "%d x %d", W, H);
         Row("Sim step",     "%.3f ms", m_simMsPerStep);
         Row("Throughput",   "%.1f Mcells/s", m_simMsPerStep > 0.0 ? cells / (m_simMsPerStep * 1e3) : 0.0);
         Row("Mesh update",  "%.2f ms", m_meshMs);
-        Row("Steps",        "%ld", m_sim->stepCount());
-        Row("Sim time",     "%.1f s", m_sim->time());
-        Row("Water volume", "%.3e", erosion::totalWater(g));
+        Row("Steps",        "%lld", st.steps);
+        Row("Sim time",     "%.1f s", st.simTime);
+        Row("Water volume", "%.3e", st.totalWater);
         Row("Material drift", "%+.2e", m_material0 > 0.0 ? (material - m_material0) / m_material0 : 0.0);
         ImGui::PopStyleColor();
         ImGui::Spacing();

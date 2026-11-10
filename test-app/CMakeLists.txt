@@ -31,22 +31,34 @@ add_executable(${PROJECT_NAME}
         src/ErosionScene.cpp
 )
 
-# ── PRS-Project erosion simulation (git submodule) ───────────────────────────
-# Renderer-independent library: virtual pipe shallow water + hydraulic erosion.
-# Override the path to use a local checkout, e.g.
-#   cmake -S . -B build -DPRS_EROSION_DIR=../PRS-Project
-set(PRS_EROSION_DIR "${CMAKE_SOURCE_DIR}/external/prs-erosion" CACHE PATH
-    "Path to the PRS-Project repository (erosion library)")
-if(NOT EXISTS "${PRS_EROSION_DIR}/CMakeLists.txt")
+# ── PRS-Project erosion simulation (prebuilt DLL, C API) ─────────────────────
+# Only the built package is kept here (include/prs_erosion.h, bin/prs_erosion.dll,
+# lib/ import library); the sources live in https://github.com/A1jichF/PRS-Project.
+# Override the path to use a fresh local build, e.g.
+#   cmake -S . -B build -DPRS_EROSION_SDK=<prefix used for `cmake --install`>
+set(PRS_EROSION_SDK "${CMAKE_SOURCE_DIR}/external/prs-erosion" CACHE PATH
+    "Folder with the prs_erosion DLL package (include/, bin/, lib/)")
+find_library(PRS_EROSION_IMPLIB NAMES prs_erosion libprs_erosion.dll.a
+    PATHS "${PRS_EROSION_SDK}/lib" NO_DEFAULT_PATH)
+if(NOT EXISTS "${PRS_EROSION_SDK}/include/prs_erosion.h"
+   OR NOT EXISTS "${PRS_EROSION_SDK}/bin/prs_erosion.dll"
+   OR NOT PRS_EROSION_IMPLIB)
     message(FATAL_ERROR
-        "PRS erosion library not found at '${PRS_EROSION_DIR}'.\n"
-        "Run: git submodule update --init --recursive\n"
-        "or configure with -DPRS_EROSION_DIR=<path to PRS-Project>.")
+        "prs_erosion package not found in '${PRS_EROSION_SDK}'.\n"
+        "Expected include/prs_erosion.h, bin/prs_erosion.dll and an import library in lib/.")
 endif()
-set(PRS_BUILD_APPS  OFF CACHE BOOL "" FORCE)
-set(PRS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-add_subdirectory("${PRS_EROSION_DIR}" "${CMAKE_BINARY_DIR}/prs-erosion")
-target_link_libraries(${PROJECT_NAME} PRIVATE erosion)
+add_library(prs_erosion SHARED IMPORTED)
+set_target_properties(prs_erosion PROPERTIES
+    IMPORTED_LOCATION             "${PRS_EROSION_SDK}/bin/prs_erosion.dll"
+    IMPORTED_IMPLIB               "${PRS_EROSION_IMPLIB}"
+    INTERFACE_INCLUDE_DIRECTORIES "${PRS_EROSION_SDK}/include")
+target_link_libraries(${PROJECT_NAME} PRIVATE prs_erosion)
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${PRS_EROSION_SDK}/bin/prs_erosion.dll"
+        "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        COMMENT "Copying prs_erosion.dll next to TestApp"
+)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
         RendererLib

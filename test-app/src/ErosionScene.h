@@ -5,7 +5,9 @@
 #include "core/Material.h"
 #include "core/Primitives.h"
 
-#include "erosion/Simulation.h"
+#include "prs_erosion.h"
+
+#include <glad/glad.h>
 
 #include <cstdint>
 #include <memory>
@@ -17,11 +19,16 @@ class ShaderProgram;
 /// Real-time hydraulic erosion on top of the procedural terrain.
 ///
 /// The initial heightfield comes from TerrainGenerator (with its own droplet
-/// erosion disabled). The simulation itself is the PRS-Project `erosion`
-/// library: virtual pipe shallow-water model (Mei et al. 2007) with erosion,
-/// deposition, sediment transport and evaporation. Every frame the scene runs a
-/// few simulation steps, copies terrain heights back into the heightfield,
-/// rebuilds normals/material zones and rewrites the terrain and water VBOs.
+/// erosion disabled). The simulation itself is prs_erosion.dll from PRS-Project
+/// (C API in prs_erosion.h): virtual pipe shallow-water model (Mei et al. 2007)
+/// with erosion, deposition, sediment transport and evaporation. Every frame the
+/// scene runs a few simulation steps, copies terrain heights back into the
+/// heightfield, rebuilds normals/material zones and rewrites the terrain and
+/// water VBOs.
+///
+/// The scene uses only the existing renderer API (no engine changes): the
+/// vertex buffers are rewritten with glBufferSubData on the VBO ids read from
+/// each MeshBuffer's VAO.
 class ErosionScene : public Scene
 {
 public:
@@ -45,12 +52,16 @@ private:
     int                           m_gridSize = 256;
     int                           m_seed     = 42;
 
-    // ── Simulation ───────────────────────────────────────────────────────────
-    std::unique_ptr<erosion::Simulation> m_sim;
-    erosion::Params                      m_params;
-    bool                                 m_running       = true;
-    int                                  m_stepsPerFrame = 4;
-    double                               m_material0     = 0.0;
+    // ── Simulation (prs_erosion.dll) ─────────────────────────────────────────
+    struct SimDeleter
+    {
+        void operator()(PrsErosion* sim) const { prs_erosion_destroy(sim); }
+    };
+    std::unique_ptr<PrsErosion, SimDeleter> m_sim;
+    PrsErosionParams                        m_params{};
+    bool                                    m_running       = true;
+    int                                     m_stepsPerFrame = 4;
+    double                                  m_material0     = 0.0;
 
     // ── GPU objects ──────────────────────────────────────────────────────────
     std::shared_ptr<ShaderProgram>    m_terrainShader;
@@ -59,6 +70,8 @@ private:
     std::unique_ptr<MaterialInstance> m_terrainInstance;
     std::unique_ptr<MeshBuffer>       m_terrainBuffer;
     std::unique_ptr<MeshBuffer>       m_waterBuffer;
+    GLuint                            m_terrainVbo = 0; ///< VBO ids for per-frame glBufferSubData
+    GLuint                            m_waterVbo   = 0;
     std::vector<VertexPC>             m_waterVertices;
     size_t                            m_terrainIndex = 0;
     size_t                            m_waterIndex   = 0;

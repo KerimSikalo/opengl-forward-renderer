@@ -63,12 +63,6 @@ void MeshBuffer::Unbind() const
     m_vao.Unbind();
 }
 
-void MeshBuffer::UpdateVertices(const void* data, GLsizeiptr size, GLintptr offset)
-{
-    assert(data != nullptr && "MeshBuffer::UpdateVertices: data must not be null");
-    m_vbo.UpdateData(data, size, offset);
-}
-
 void MeshBuffer::Draw(GLenum primitiveMode) const
 {
     if (m_vertexCount <= 0)
