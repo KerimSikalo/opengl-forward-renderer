@@ -79,15 +79,11 @@ driver if the app fails to create a window.
 Either clone or unzip - both produce the same folder layout.
 
 ```bash
-git clone --recursive <repository-url> ForwardRenderer
+git clone <repository-url> ForwardRenderer
 cd ForwardRenderer
 ```
 
 or unzip the release package and `cd` into the extracted folder.
-
-`--recursive` also checks out the erosion simulation submodule
-(`external/prs-erosion`, see [erosion.md](./erosion.md)). In a clone made
-without it, run `git submodule update --init --recursive`.
 
 > **Critical: the project path must not contain spaces.**
 > A path like `C:\Users\John\Radna povrsina\renderer` will compile but fail

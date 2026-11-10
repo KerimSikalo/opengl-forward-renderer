@@ -30,16 +30,13 @@ demonstrates, how to switch to it, and what a correct run looks like.
 
 | Key | Scene | Purpose |
 | :-- | :---- | :------ |
-| `1` | **Erosion (PRS)** | Real-time hydraulic erosion (shallow water + sediment) from the PRS-Project library. See [erosion.md](./erosion.md). |
-| `2` | **Terrain** | Procedural terrain generation with material zones, vegetation, and tuning controls. |
-| `3` | **Bistro** | Large imported scene exercising PBR materials, shadows, HDR, bloom, and IBL. Requires a manual asset download. |
-| `4` | **Capture: Baseline** | Small, stable object set for low-cost reference captures. |
-| `5` | **Capture: Dense Grid** | Many repeated objects to make draw-call and pass-timing changes visible. |
-| `6` | **Capture: Material Sweep** | Many material instances to exercise material/state counters. |
-| `7` | **Capture: Culling Test** | Objects inside, outside, and behind the camera to compare submitted/visible/culled counts. |
-
-Keys are assigned in registration order and skip scenes whose `Setup()`
-failed, so without the Bistro assets the capture scenes move up by one.
+| `1` | **Terrain** | Procedural terrain generation with material zones, vegetation, and tuning controls. |
+| `2` | **Bistro** | Large imported scene exercising PBR materials, shadows, HDR, bloom, and IBL. Requires a manual asset download. |
+| `3` | **Capture: Baseline** | Small, stable object set for low-cost reference captures. |
+| `4` | **Capture: Dense Grid** | Many repeated objects to make draw-call and pass-timing changes visible. |
+| `5` | **Capture: Material Sweep** | Many material instances to exercise material/state counters. |
+| `6` | **Capture: Culling Test** | Objects inside, outside, and behind the camera to compare submitted/visible/culled counts. |
+| `7` | **Erosion (PRS)** | Real-time hydraulic erosion (shallow water + sediment) from the prebuilt PRS-Project DLL. See [erosion.md](./erosion.md). |
 
 ---
 
