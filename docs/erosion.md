@@ -25,10 +25,14 @@ The integration touches no engine code (`src/`). It consists of:
 | `external/prs-erosion/bin/prs_erosion.dll` | The simulation; C++ runtime linked in statically, depends only on Windows system DLLs |
 | `external/prs-erosion/lib/` | MinGW import library and `prs_erosion.def` (for `lib.exe /def:` if an MSVC import library is ever needed) |
 | `test-app/src/ErosionScene.*` | The scene |
+| `assets/shaders/erosion_terrain.frag` | Bare-rock tint: includes the stock `terrain.frag` unchanged and greys out exposed bedrock |
 | `test-app/CMakeLists.txt`, `test-app/src/main.cpp` | Imported `prs_erosion` target, DLL copied next to `TestApp.exe`; scene registration |
 
 Because the API is plain C (opaque `PrsErosion*` handle, `float` arrays),
-the DLL does not depend on the compiler used for the engine.
+the DLL does not depend on the compiler used for the engine. The scene checks
+`prs_erosion_api_version()` against the header (currently version 2) and
+refuses to start on a mismatch, so an old DLL cannot be used with a new
+header by accident.
 
 ---
 
@@ -87,9 +91,39 @@ simulation's.
 | | Kc, Ks, Kd | Sediment capacity, dissolving rate, deposition rate |
 | | Kdmax | Depth at which erosion reaches full strength (Šťava et al. 2008) |
 | | Transport | *Flux* (conservative, default) or *Semi-Lagrangian* (Mei et al.; loses material, for comparison) |
-| Stats | | ms per step, Mcells/s, mesh update time, simulated time, water volume, material drift |
+| Bedrock | Rock | Where the rock is: *None*, *Uniform soil layer* (rock follows the terrain under a soil layer) or *Generator rock mask* (bare rock where the terrain generator marks rock). Restarts the simulation |
+| | Soil depth | Soil thickness above the rock; erosion stops at the rock. Restarts the simulation |
+| | Rock erodibility | 0 = rock never erodes, 0.05 = 20x slower than soil, 1 = same as soil (live) |
+| | Highlight bare rock | Grey tint where the soil is gone |
+| | River scenario / Back to terrain | Switches between the generated terrain and the river valley (see below) |
+| | River source | Strength of the river's source (river scenario only; restarts) |
+| Stats | | ms per step, Mcells/s, mesh update time, simulated time, water volume, material drift, bare rock %, soil volume |
 
 Camera: WASD + mouse (free-fly), `TAB` frees the mouse for the UI.
+
+---
+
+## Bedrock and the river scenario
+
+Besides the terrain height the simulation keeps a second height per cell, the
+top of the bedrock. The layer between the two is soil, which water can carry
+away; the rock itself cannot be eroded (or only slowly, see *Rock
+erodibility*). Deposited sediment becomes new soil on top of the rock. Where
+the rock is exposed the scene tints the terrain grey.
+
+- **Uniform soil layer** with rain: soil is washed from the slopes into the
+  valleys and the slopes turn to bare rock; the terrain never drops below the
+  rock.
+- **River scenario**: a valley with a meandering channel whose bed and banks
+  are bare rock, a water source at the top and a basin at the bottom. The
+  water keeps flowing down the same channel without deepening it, and
+  collects in the basin as a lake (the grid edges are closed walls; the lake
+  level settles when evaporation balances the inflow). Entering the scenario
+  turns the rain off so the channel stays readable; with rain on, runoff from
+  the valley sides floods the channel and strips the soil next to it.
+
+The model and its tests are described in the PRS-Project README ("Stijena
+(bedrock)").
 
 ---
 
