@@ -79,28 +79,197 @@ void UploadVertices(GLuint vbo, const void* data, GLsizeiptr size)
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
+// ── Lookup textures for the procedural shading ───────────────────────────────
+
+uint32_t HashCell(int x, int y, uint32_t seed)
+{
+    uint32_t h = static_cast<uint32_t>(x) * 1597334677u ^ static_cast<uint32_t>(y) * 3812015801u ^ seed * 2654435761u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    return (h >> 22u) ^ h;
+}
+
+float Hash01(int x, int y, uint32_t seed)
+{
+    return static_cast<float>(HashCell(x, y, seed) >> 8) * (1.0f / 16777216.0f);
+}
+
+// Tiling value noise with quintic interpolation and its analytic gradient
+// (gradient per noise cell, so the shader can use it without rescaling).
+// r = value, g/b = gradient, a = second independent value noise.
+std::vector<float> MakeNoiseTexels(int size, int cells)
+{
+    std::vector<float> texels(static_cast<std::size_t>(size) * size * 4);
+    const float texPerCell = static_cast<float>(size) / static_cast<float>(cells);
+    auto lattice = [cells](int x, int y, uint32_t seed) {
+        return Hash01(((x % cells) + cells) % cells, ((y % cells) + cells) % cells, seed);
+    };
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x)
+        {
+            const float px = (static_cast<float>(x) + 0.5f) / texPerCell;
+            const float py = (static_cast<float>(y) + 0.5f) / texPerCell;
+            const int   ix = static_cast<int>(std::floor(px));
+            const int   iy = static_cast<int>(std::floor(py));
+            const float fx = px - static_cast<float>(ix);
+            const float fy = py - static_cast<float>(iy);
+            const float ux = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+            const float uy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
+            const float dux = 30.0f * fx * fx * (fx * (fx - 2.0f) + 1.0f);
+            const float duy = 30.0f * fy * fy * (fy * (fy - 2.0f) + 1.0f);
+
+            float* t = &texels[(static_cast<std::size_t>(y) * size + x) * 4];
+            for (int layer = 0; layer < 2; ++layer)
+            {
+                const uint32_t seed = 11u + static_cast<uint32_t>(layer) * 7919u;
+                const float a = lattice(ix, iy, seed);
+                const float b = lattice(ix + 1, iy, seed);
+                const float c = lattice(ix, iy + 1, seed);
+                const float d = lattice(ix + 1, iy + 1, seed);
+                const float k = a - b - c + d;
+                const float v = a + (b - a) * ux + (c - a) * uy + k * ux * uy;
+                if (layer == 0)
+                {
+                    t[0] = v;
+                    t[1] = dux * ((b - a) + k * uy);
+                    t[2] = duy * ((c - a) + k * ux);
+                }
+                else
+                {
+                    t[3] = v;
+                }
+            }
+        }
+    }
+    return texels;
+}
+
+// Tiling Voronoi cells (one jittered feature point per cell).
+// r = distance to the nearest cell border, g = random value of the nearest
+// cell, b = distance to its feature point, a = second random value.
+std::vector<float> MakeCellTexels(int size, int cells)
+{
+    std::vector<float> texels(static_cast<std::size_t>(size) * size * 4);
+    const float texPerCell = static_cast<float>(size) / static_cast<float>(cells);
+    auto wrap    = [cells](int i) { return ((i % cells) + cells) % cells; };
+    auto feature = [&](int cx, int cy) {
+        return glm::vec2(static_cast<float>(cx) + 0.1f + 0.8f * Hash01(wrap(cx), wrap(cy), 101u),
+                         static_cast<float>(cy) + 0.1f + 0.8f * Hash01(wrap(cx), wrap(cy), 202u));
+    };
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x)
+        {
+            const glm::vec2 p((static_cast<float>(x) + 0.5f) / texPerCell,
+                              (static_cast<float>(y) + 0.5f) / texPerCell);
+            const int cx = static_cast<int>(std::floor(p.x));
+            const int cy = static_cast<int>(std::floor(p.y));
+
+            // Nearest feature point
+            glm::vec2 nearest(0.0f);
+            int       nx = cx, ny = cy;
+            float     best = 1e9f;
+            for (int j = -1; j <= 1; ++j)
+                for (int i = -1; i <= 1; ++i)
+                {
+                    const glm::vec2 f = feature(cx + i, cy + j);
+                    const float     d = glm::dot(f - p, f - p);
+                    if (d < best) { best = d; nearest = f; nx = cx + i; ny = cy + j; }
+                }
+            // Distance to the closest bisector with any other feature point
+            float edge = 1e9f;
+            for (int j = -2; j <= 2; ++j)
+                for (int i = -2; i <= 2; ++i)
+                {
+                    const glm::vec2 f = feature(nx + i, ny + j);
+                    if (i == 0 && j == 0) continue;
+                    const glm::vec2 mid = 0.5f * (nearest + f);
+                    const glm::vec2 dir = glm::normalize(f - nearest);
+                    edge = std::min(edge, glm::dot(mid - p, dir));
+                }
+
+            float* t = &texels[(static_cast<std::size_t>(y) * size + x) * 4];
+            t[0] = edge;
+            t[1] = Hash01(wrap(nx), wrap(ny), 303u);
+            t[2] = std::sqrt(best);
+            t[3] = Hash01(wrap(nx), wrap(ny), 404u);
+        }
+    }
+    return texels;
+}
+
+GLuint UploadLookupTexture(const std::vector<float>& texels, int size)
+{
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, size, size, 0, GL_RGBA, GL_FLOAT, texels.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    // Anisotropic filtering keeps the detail sharp at grazing angles (core in GL 4.6).
+    GLfloat maxAniso = 0.0f;
+    glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &maxAniso);
+    if (glGetError() == GL_NO_ERROR && maxAniso > 1.0f)
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, std::min(maxAniso, 8.0f));
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return tex;
+}
+
 } // namespace
+
+ErosionScene::~ErosionScene()
+{
+    if (m_noiseTex) glDeleteTextures(1, &m_noiseTex);
+    if (m_cellTex)  glDeleteTextures(1, &m_cellTex);
+}
+
+void ErosionScene::CreateNoiseTextures()
+{
+    // Sizes must match kNoiseCells / kCellCells in erosion_common.glsl.
+    constexpr int kSize       = 512;
+    constexpr int kNoiseCells = 64;
+    constexpr int kCellCells  = 32;
+    const auto t0 = Clock::now();
+    m_noiseTex = UploadLookupTexture(MakeNoiseTexels(kSize, kNoiseCells), kSize);
+    m_cellTex  = UploadLookupTexture(MakeCellTexels(kSize, kCellCells), kSize);
+    spdlog::info("[ErosionScene] Noise textures generated in {:.1f} ms", MsSince(t0));
+}
+
+void ErosionScene::BindNoiseTextures() const
+{
+    glActiveTexture(GL_TEXTURE0 + kNoiseTexUnit);
+    glBindTexture(GL_TEXTURE_2D, m_noiseTex);
+    glActiveTexture(GL_TEXTURE0 + kCellTexUnit);
+    glBindTexture(GL_TEXTURE_2D, m_cellTex);
+    glActiveTexture(GL_TEXTURE0);
+}
 
 bool ErosionScene::Setup()
 {
     spdlog::info("[ErosionScene] Setting up");
     SetSceneName("Erosion (PRS)");
 
-    // Stock terrain shading plus a bare-rock tint; falls back to the stock
-    // shader (no tint) if the wrapper does not compile.
+    // Simulation-driven terrain material (erosion_terrain.frag, built on the
+    // stock terrain shader); falls back to the stock shader if it does not compile.
     m_terrainShader = AssetImporter::LoadShader("assets/shaders/terrain.vert", "assets/shaders/erosion_terrain.frag");
     m_hasRockShader = m_terrainShader && m_terrainShader->IsValid();
     if (!m_hasRockShader)
     {
-        spdlog::warn("[ErosionScene] erosion_terrain.frag failed to load - bare rock will not be tinted");
+        spdlog::warn("[ErosionScene] erosion_terrain.frag failed to load - using the stock terrain shader");
         m_terrainShader = AssetImporter::LoadShader("assets/shaders/terrain.vert", "assets/shaders/terrain.frag");
     }
-    m_waterShader   = AssetImporter::LoadShader("assets/shaders/basic.vert", "assets/shaders/basic.frag");
+    // The water mesh uses the terrain vertex layout, so it shares terrain.vert.
+    m_waterShader   = AssetImporter::LoadShader("assets/shaders/terrain.vert", "assets/shaders/erosion_water.frag");
     if (!m_terrainShader || !m_terrainShader->IsValid() || !m_waterShader || !m_waterShader->IsValid())
     {
         spdlog::error("[ErosionScene] Failed to load shaders");
         return false;
     }
+    CreateNoiseTextures();
     m_terrainMaterial = std::make_shared<Material>(m_terrainShader);
     m_terrainInstance = std::make_unique<MaterialInstance>(m_terrainMaterial);
 
@@ -187,6 +356,12 @@ void ErosionScene::ResetSimulation()
     prs_erosion_get_stats(m_sim.get(), &stats);
     m_material0 = stats.totalMaterial;
 
+    // Reference for the eroded/deposited colouring (after the scenario setup,
+    // which may replace the terrain).
+    const float* b0 = prs_erosion_terrain(m_sim.get());
+    m_initialTerrain.assign(b0, b0 + terrain.size());
+    m_wetness.assign(terrain.size(), 0.0f);
+
     SyncHeightfieldFromSimulation();
     RebuildMeshes(/*recreateBuffers=*/true);
 }
@@ -241,9 +416,40 @@ void ErosionScene::SyncHeightfieldFromSimulation()
     }
 }
 
+void ErosionScene::PackTerrainShadingData(float deltaTime)
+{
+    // erosion_terrain.frag reads the simulation state from vertex fields that
+    // the stock terrain shader only uses for its debug views:
+    //   mountainMask     -> wetness 0..1
+    //   grassSuitability -> height change since reset (+ deposit, - erosion)
+    //   treeSuitability  -> soil depth above the bedrock (large if no rock)
+    // (rockSuitability already holds the bare-rock mask.)
+    const float* b  = prs_erosion_terrain(m_sim.get());
+    const float* d  = prs_erosion_water(m_sim.get());
+    const float* r  = prs_erosion_bedrock(m_sim.get());
+    const std::size_t n = std::min(m_meshData.vertices.size(), m_initialTerrain.size());
+
+    // Ground gets wet under water deeper than the rain film and dries out
+    // over a few seconds after the water is gone.
+    constexpr float kDrySeconds = 8.0f;
+    const float     dry         = deltaTime / kDrySeconds;
+
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const float wetNow = glm::smoothstep(0.30f, 1.0f, d[i]);
+        m_wetness[i] = std::max(wetNow, m_wetness[i] - dry);
+
+        TerrainVertex& v   = m_meshData.vertices[i];
+        v.mountainMask     = m_wetness[i];
+        v.grassSuitability = b[i] - m_initialTerrain[i];
+        v.treeSuitability  = r[i] > PRS_EROSION_NO_BEDROCK ? std::min(b[i] - r[i], 1000.0f) : 1000.0f;
+    }
+}
+
 void ErosionScene::RebuildMeshes(bool recreateBuffers)
 {
     m_meshData = TerrainMeshBuilder::BuildMeshData(m_heightfield);
+    PackTerrainShadingData(0.0f);
 
     if (recreateBuffers)
     {
@@ -258,16 +464,16 @@ void ErosionScene::RebuildMeshes(bool recreateBuffers)
         m_terrainBuffer->SetLocalBounds(DynamicBounds(m_genSettings));
         m_terrainVbo = VertexBufferId(*m_terrainBuffer);
 
-        // Water uses the same grid topology (indices) with VertexPC vertices.
-        m_waterVertices.assign(m_meshData.vertices.size(), VertexPC{});
+        // Water uses the same grid topology (indices) and vertex layout.
+        m_waterVertices.assign(m_meshData.vertices.size(), TerrainVertex{});
         UpdateWaterVertices();
         m_waterBuffer = std::make_unique<MeshBuffer>(
             m_waterVertices.data(),
-            static_cast<GLsizeiptr>(m_waterVertices.size() * sizeof(VertexPC)),
+            static_cast<GLsizeiptr>(m_waterVertices.size() * sizeof(TerrainVertex)),
             static_cast<GLsizei>(m_waterVertices.size()),
             m_meshData.indices.data(),
             static_cast<GLsizei>(m_meshData.indices.size()),
-            PrimitiveMeshData::CreateLayout(),
+            TerrainVertexLayout(),
             GL_DYNAMIC_DRAW);
         m_waterBuffer->SetLocalBounds(DynamicBounds(m_genSettings));
         m_waterVbo = VertexBufferId(*m_waterBuffer);
@@ -282,7 +488,7 @@ void ErosionScene::RebuildMeshes(bool recreateBuffers)
         water.mesh                = m_waterBuffer.get();
         water.shader              = m_waterShader.get();
         water.flags.castShadow    = false;
-        water.flags.receiveShadow = false;
+        water.flags.receiveShadow = true;
         water.flags.visible       = m_showWater;
 
         if (!m_objectsAdded)
@@ -299,25 +505,37 @@ void ErosionScene::RebuildMeshes(bool recreateBuffers)
     }
 }
 
-void ErosionScene::UpdateTerrainVertices()
+void ErosionScene::UpdateTerrainVertices(float deltaTime)
 {
     SyncHeightfieldFromSimulation();
     m_meshData = TerrainMeshBuilder::BuildMeshData(m_heightfield);
+    PackTerrainShadingData(deltaTime);
     UploadVertices(m_terrainVbo, m_meshData.vertices.data(),
         static_cast<GLsizeiptr>(m_meshData.vertices.size() * sizeof(TerrainVertex)));
 }
 
 void ErosionScene::UpdateWaterVertices()
 {
-    const float*         b  = prs_erosion_terrain(m_sim.get());
-    const float*         dw = prs_erosion_water(m_sim.get());
-    const int            W  = prs_erosion_width(m_sim.get());
-    const int            H  = prs_erosion_height(m_sim.get());
-    const float          ww = m_genSettings.worldWidth;
-    const float          wh = m_genSettings.worldHeight;
+    const float* b  = prs_erosion_terrain(m_sim.get());
+    const float* dw = prs_erosion_water(m_sim.get());
+    const float* s  = prs_erosion_sediment(m_sim.get());
+    const float* vu = prs_erosion_velocity_x(m_sim.get());
+    const float* vv = prs_erosion_velocity_y(m_sim.get());
+    const int    W  = prs_erosion_width(m_sim.get());
+    const int    H  = prs_erosion_height(m_sim.get());
+    const float  ww = m_genSettings.worldWidth;
+    const float  wh = m_genSettings.worldHeight;
+    const float  dx = ww / static_cast<float>(W - 1);
+    const float  dz = wh / static_cast<float>(H - 1);
 
-    const glm::vec3 shallow{0.35f, 0.66f, 0.86f};
-    const glm::vec3 deep   {0.03f, 0.16f, 0.36f};
+    // Water surface height; dry neighbours use the centre cell's height so the
+    // shoreline normals stay level instead of tilting down into the terrain.
+    auto surface = [&](int x, int z, float fallback) {
+        x = std::clamp(x, 0, W - 1);
+        z = std::clamp(z, 0, H - 1);
+        const std::size_t j = static_cast<std::size_t>(z) * W + x;
+        return dw[j] > m_minWaterDepth ? b[j] + dw[j] : fallback;
+    };
 
     for (int z = 0; z < H; ++z)
     {
@@ -325,13 +543,44 @@ void ErosionScene::UpdateWaterVertices()
         {
             const std::size_t i = static_cast<std::size_t>(z) * W + x;
             const float       d = dw[i];
-            VertexPC&         v = m_waterVertices[i];
+            const bool        wet = d > m_minWaterDepth;
+            const float       h   = b[i] + d;
+            TerrainVertex&    v   = m_waterVertices[i];
+
             v.position.x = (static_cast<float>(x) / static_cast<float>(W - 1) - 0.5f) * ww;
             v.position.z = (static_cast<float>(z) / static_cast<float>(H - 1) - 0.5f) * wh;
-            // Dry (or almost dry) cells sink below the terrain so they are hidden.
-            v.position.y = d > m_minWaterDepth ? b[i] + d : b[i] - 1.0f;
-            const float t = std::clamp(d / m_deepWaterDepth, 0.0f, 1.0f);
-            v.color = glm::mix(shallow, deep, std::sqrt(t));
+            // Dry (or almost dry) cells sink below the terrain so they are
+            // hidden; erosion_water.frag also discards fragments thinner than
+            // the minimum depth, which gives a smooth shoreline. A dry cell on
+            // a high bank must also stay below the neighbouring water level,
+            // or the triangles between them would climb the bank.
+            float y = b[i] - 0.5f;
+            if (!wet)
+            {
+                for (int nz = std::max(z - 1, 0); nz <= std::min(z + 1, H - 1); ++nz)
+                    for (int nx = std::max(x - 1, 0); nx <= std::min(x + 1, W - 1); ++nx)
+                    {
+                        const std::size_t j = static_cast<std::size_t>(nz) * W + nx;
+                        if (dw[j] > m_minWaterDepth)
+                            y = std::min(y, b[j] + dw[j] - 0.05f);
+                    }
+            }
+            v.position.y = wet ? h : y;
+
+            const float hc = wet ? h : b[i];
+            const float sx = surface(x + 1, z, hc) - surface(x - 1, z, hc);
+            const float sz = surface(x, z + 1, hc) - surface(x, z - 1, hc);
+            v.normal  = glm::normalize(glm::vec3(-sx / (2.0f * dx), 1.0f, -sz / (2.0f * dz)));
+            v.uv      = {static_cast<float>(x) / static_cast<float>(W - 1),
+                         static_cast<float>(z) / static_cast<float>(H - 1)};
+            v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
+
+            // erosion_water.frag: depth, suspended sediment, flow velocity (x, z).
+            v.materialZone     = d;
+            v.mountainMask     = s[i];
+            v.grassSuitability = vu[i];
+            v.treeSuitability  = vv[i];
+            v.rockSuitability  = 0.0f;
         }
     }
 }
@@ -349,13 +598,32 @@ void ErosionScene::ApplyMaterialUniforms() const
     m_terrainShader->SetUniform("u_FogDensity",  m_fogDensity);
     m_terrainShader->SetUniform("u_FogColor",    m_fogColor);
     if (m_hasRockShader)
+    {
         m_terrainShader->SetUniform("u_BareRockStrength", m_showBareRock ? 1.0f : 0.0f);
+        m_terrainShader->SetUniform("u_ErosionTint",      m_showErosionTint ? 1.0f : 0.0f);
+        m_terrainShader->SetUniform("u_NoiseTex",         kNoiseTexUnit);
+        m_terrainShader->SetUniform("u_CellTex",          kCellTexUnit);
+    }
+
+    // Rebound every frame: other scenes may have used these units.
+    BindNoiseTextures();
+
+    m_waterShader->Bind();
+    m_waterShader->SetUniform("u_NoiseTex",       kNoiseTexUnit);
+    m_waterShader->SetUniform("u_Time",           m_time);
+    m_waterShader->SetUniform("u_MinWaterDepth",  m_minWaterDepth);
+    m_waterShader->SetUniform("u_DeepWaterDepth", m_deepWaterDepth);
+    m_waterShader->SetUniform("u_Turbidity",      m_turbidity);
+    m_waterShader->SetUniform("u_FogDensity",     m_fogDensity);
+    m_waterShader->SetUniform("u_FogColor",       m_fogColor);
     ShaderProgram::Unbind();
 }
 
 void ErosionScene::OnUpdate(float deltaTime, IInputProvider& input)
 {
     UpdateStandardCameraAndPlayer(deltaTime, input, m_playerPos, m_moveDirXZ);
+    // Wrap the animation clock so float precision does not degrade the ripples.
+    m_time = std::fmod(m_time + deltaTime, 3600.0f);
     ApplyMaterialUniforms();
 
     if (!m_sim || !m_terrainBuffer)
@@ -370,12 +638,12 @@ void ErosionScene::OnUpdate(float deltaTime, IInputProvider& input)
     }
 
     const auto t1 = Clock::now();
-    UpdateTerrainVertices();
+    UpdateTerrainVertices(deltaTime);
     if (m_showWater)
     {
         UpdateWaterVertices();
         UploadVertices(m_waterVbo, m_waterVertices.data(),
-            static_cast<GLsizeiptr>(m_waterVertices.size() * sizeof(VertexPC)));
+            static_cast<GLsizeiptr>(m_waterVertices.size() * sizeof(TerrainVertex)));
     }
     m_meshMs = MsSince(t1);
 
@@ -429,6 +697,9 @@ void ErosionScene::OnTerrainTabUI()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Thinner water (e.g. the rain film on slopes) is not drawn.");
         ImGui::SliderFloat("Deep colour at##w", &m_deepWaterDepth, 0.5f, 20.0f, "%.1f");
+        ImGui::SliderFloat("Turbidity##w", &m_turbidity, 0.0f, 50.0f, "%.1f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("How quickly water carrying sediment turns muddy brown (0 = always clear).");
         ImGui::Spacing();
     }
 
@@ -447,6 +718,9 @@ void ErosionScene::OnTerrainTabUI()
         if (ImGui::Combo("Transport##e", &transport, kTransport, IM_ARRAYSIZE(kTransport)))
             m_params.sedimentTransport = transport == 0 ? PRS_TRANSPORT_FLUX
                                                         : PRS_TRANSPORT_SEMI_LAGRANGIAN;
+        ImGui::Checkbox("Show eroded / deposited##e", &m_showErosionTint);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Eroded ground shows reddish subsoil, deposits show silt and sand.");
         ImGui::Spacing();
     }
 
@@ -477,7 +751,9 @@ void ErosionScene::OnTerrainTabUI()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("0 = rock never erodes; 0.05 = 20x slower than soil; 1 = same as soil.");
 
-        ImGui::Checkbox("Highlight bare rock##b", &m_showBareRock);
+        ImGui::Checkbox("Show bare rock##b", &m_showBareRock);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Shade exposed bedrock as rock, with stones where the soil is thin.");
 
         ImGui::Spacing();
         if (ImGui::Button(m_riverMode ? "Back to terrain##b" : "River scenario##b", ImVec2(-1, 0)))

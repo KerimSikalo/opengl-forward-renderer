@@ -29,8 +29,15 @@ class ShaderProgram;
 /// Bedrock: the simulation can keep a rock layer under the terrain that water
 /// cannot erode. The scene chooses where the rock is (nowhere, under a uniform
 /// soil layer, or following the generator's rock mask), offers a "river"
-/// scenario with a bare-rock channel, and tints exposed rock grey through
-/// erosion_terrain.frag (a thin wrapper around the stock terrain shader).
+/// scenario with a bare-rock channel.
+///
+/// Shading (assets/shaders/erosion_*.frag, built on the stock terrain.frag):
+/// the terrain colour comes from the simulation state (eroded subsoil,
+/// deposited silt/sand, stones over thin soil, procedural rock on exposed
+/// bedrock, darker wet ground), and the water is lit with flow-following
+/// ripples, sky reflection, depth colour, sediment turbidity and foam. The
+/// per-vertex simulation data is packed into TerrainVertex fields the stock
+/// shader only uses for debug views (see UpdateTerrainVertices).
 ///
 /// The scene uses only the existing renderer API (no engine changes): the
 /// vertex buffers are rewritten with glBufferSubData on the VBO ids read from
@@ -38,6 +45,11 @@ class ShaderProgram;
 class ErosionScene : public Scene
 {
 public:
+    ErosionScene() = default;
+    ~ErosionScene() override;
+    ErosionScene(const ErosionScene&)            = delete;
+    ErosionScene& operator=(const ErosionScene&) = delete;
+
     bool Setup();
     void OnUpdate(float deltaTime, IInputProvider& input) override;
     bool HasTerrainTab() const override { return true; }
@@ -48,9 +60,12 @@ private:
     void ApplyBedrock();
     void SyncHeightfieldFromSimulation();
     void RebuildMeshes(bool recreateBuffers);
-    void UpdateTerrainVertices();
+    void PackTerrainShadingData(float deltaTime);
+    void UpdateTerrainVertices(float deltaTime);
     void UpdateWaterVertices();
     void ApplyMaterialUniforms() const;
+    void CreateNoiseTextures();
+    void BindNoiseTextures() const;
 
     // ── Terrain generation (initial state) ───────────────────────────────────
     TerrainGenerationSettings     m_genSettings;
@@ -88,18 +103,31 @@ private:
     std::unique_ptr<MeshBuffer>       m_waterBuffer;
     GLuint                            m_terrainVbo = 0; ///< VBO ids for per-frame glBufferSubData
     GLuint                            m_waterVbo   = 0;
-    std::vector<VertexPC>             m_waterVertices;
+    std::vector<TerrainVertex>        m_waterVertices;  ///< Same layout as the terrain (terrain.vert)
+    /// Tiling lookup textures for the procedural shading (see erosion_common.glsl).
+    /// Units 12/13: the engine uses 0-6 for materials, 7 for shadows, 8-11 for IBL.
+    static constexpr int              kNoiseTexUnit = 12;
+    static constexpr int              kCellTexUnit  = 13;
+    GLuint                            m_noiseTex = 0;
+    GLuint                            m_cellTex  = 0;
     size_t                            m_terrainIndex = 0;
     size_t                            m_waterIndex   = 0;
     bool                              m_objectsAdded = false;
 
     // ── Display ──────────────────────────────────────────────────────────────
     bool  m_showWater      = true;
-    bool  m_showBareRock   = true;  ///< Tint exposed bedrock grey
+    bool  m_showBareRock   = true;  ///< Shade exposed bedrock as rock (and stones over thin soil)
     bool  m_hasRockShader  = false; ///< erosion_terrain.frag loaded (else stock terrain.frag)
+    bool  m_showErosionTint = true; ///< Colour eroded ground (subsoil) and deposits (silt/sand)
     float m_minWaterDepth  = 0.2f;  ///< Thinner water (rain film) is hidden under the terrain
     float m_deepWaterDepth = 3.0f;  ///< Depth at which the water colour is darkest
-    float m_fogDensity     = 0.0015f;
+    float m_turbidity      = 3.0f;  ///< How quickly suspended sediment makes the water muddy
+    float m_time           = 0.0f;  ///< Animation time for the water ripples [s]
+
+    // ── Per-cell shading data ────────────────────────────────────────────────
+    std::vector<float> m_initialTerrain; ///< b at reset, for the eroded/deposited colouring
+    std::vector<float> m_wetness;        ///< 0..1, follows the water and dries out slowly
+    float m_fogDensity     = 0.0008f; ///< Lower than TerrainScene: the domain is small and detail matters
     glm::vec3 m_fogColor   {0.58f, 0.65f, 0.78f};
 
     // ── Camera ───────────────────────────────────────────────────────────────
