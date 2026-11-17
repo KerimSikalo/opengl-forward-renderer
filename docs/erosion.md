@@ -25,7 +25,9 @@ The integration touches no engine code (`src/`). It consists of:
 | `external/prs-erosion/bin/prs_erosion.dll` | The simulation; C++ runtime linked in statically, depends only on Windows system DLLs |
 | `external/prs-erosion/lib/` | MinGW import library and `prs_erosion.def` (for `lib.exe /def:` if an MSVC import library is ever needed) |
 | `test-app/src/ErosionScene.*` | The scene |
-| `assets/shaders/erosion_terrain.frag` | Bare-rock tint: includes the stock `terrain.frag` unchanged and greys out exposed bedrock |
+| `assets/shaders/erosion_common.glsl` | Shared shading code: includes the stock `terrain.frag` unchanged (main renamed) and reuses its lighting and cascaded shadows; noise helpers |
+| `assets/shaders/erosion_terrain.frag` | Terrain material driven by the simulation state (see *Shading*) |
+| `assets/shaders/erosion_water.frag` | Water surface (see *Shading*) |
 | `test-app/CMakeLists.txt`, `test-app/src/main.cpp` | Imported `prs_erosion` target, DLL copied next to `TestApp.exe`; scene registration |
 
 Because the API is plain C (opaque `PrsErosion*` handle, `float` arrays),
@@ -67,9 +69,11 @@ cmake -S . -B build -DPRS_EROSION_SDK=<install prefix>
    and the terrain VBO is rewritten with `glBufferSubData`. The scene creates
    its own `GL_DYNAMIC_DRAW` `MeshBuffer`s and reads their VBO ids from the
    VAO once, so no engine change is needed for per-frame updates.
-4. The water mesh (same grid and indices, `VertexPC`, `basic` shader) is
-   placed at `b + d` and shaded by depth. Water thinner than *Min visible
-   depth* is pushed under the terrain so the rain film on slopes is hidden.
+4. The water mesh (same grid, indices and `TerrainVertex` layout, drawn with
+   `terrain.vert` + `erosion_water.frag`) is placed at `b + d` with normals of
+   the water surface. Water thinner than *Min visible depth* is pushed under
+   the terrain and discarded in the shader, so the rain film on slopes is
+   hidden and the shoreline is smooth.
 
 The initial terrain comes from `TerrainGenerator` with its own droplet
 erosion and thermal erosion disabled, so all erosion you see is the
@@ -86,15 +90,16 @@ simulation's.
 | | Grid, Seed | 128² / 256² / 512² grid and terrain seed (both reset) |
 | Water | Rain, Evaporation | Water added per second, fraction evaporating per second |
 | | dt | Simulation time step |
-| | Show water, Min visible depth, Deep colour at | Water display only |
+| | Show water, Min visible depth, Deep colour at, Turbidity | Water display only (Turbidity: how quickly sediment makes the water muddy) |
 | Erosion | Enabled | Erosion/deposition and sediment transport on/off |
 | | Kc, Ks, Kd | Sediment capacity, dissolving rate, deposition rate |
 | | Kdmax | Depth at which erosion reaches full strength (Šťava et al. 2008) |
 | | Transport | *Flux* (conservative, default) or *Semi-Lagrangian* (Mei et al.; loses material, for comparison) |
+| | Show eroded / deposited | Colour eroded ground (subsoil) and deposits (silt, sand); display only |
 | Bedrock | Rock | Where the rock is: *None*, *Uniform soil layer* (rock follows the terrain under a soil layer) or *Generator rock mask* (bare rock where the terrain generator marks rock). Restarts the simulation |
 | | Soil depth | Soil thickness above the rock; erosion stops at the rock. Restarts the simulation |
 | | Rock erodibility | 0 = rock never erodes, 0.05 = 20x slower than soil, 1 = same as soil (live) |
-| | Highlight bare rock | Grey tint where the soil is gone |
+| | Show bare rock | Rock material where the soil is gone, stones where it is thin; display only |
 | | River scenario / Back to terrain | Switches between the generated terrain and the river valley (see below) |
 | | River source | Strength of the river's source (river scenario only; restarts) |
 | Stats | | ms per step, Mcells/s, mesh update time, simulated time, water volume, material drift, bare rock %, soil volume |
@@ -109,7 +114,7 @@ Besides the terrain height the simulation keeps a second height per cell, the
 top of the bedrock. The layer between the two is soil, which water can carry
 away; the rock itself cannot be eroded (or only slowly, see *Rock
 erodibility*). Deposited sediment becomes new soil on top of the rock. Where
-the rock is exposed the scene tints the terrain grey.
+the rock is exposed the scene shades it as rock (see *Shading*).
 
 - **Uniform soil layer** with rain: soil is washed from the slopes into the
   valleys and the slopes turn to bare rock; the terrain never drops below the
@@ -124,6 +129,45 @@ the rock is exposed the scene tints the terrain grey.
 
 The model and its tests are described in the PRS-Project README ("Stijena
 (bedrock)").
+
+---
+
+## Shading
+
+The stock terrain palette colours by height only (low ground is painted as
+water), which does not fit a simulation where water is real. The scene's
+shaders colour the ground by what the simulation did to it instead:
+
+| Look | Where |
+| :-- | :-- |
+| Grass / topsoil (drier and browner when high or steep), snow on high flat ground | Untouched ground |
+| Reddish-brown subsoil with downhill rills | Height lowered by erosion |
+| Pale silt, coarser sand where thick | Height raised by deposition |
+| Stones poking through | Soil over the bedrock thinner than ~0.7 |
+| Rock: jointed blocks with facet lighting, weathered bumps, grain, lichen on top, layers and rain streaks on steep faces | Exposed bedrock and natural cliffs |
+| Darker, glossier | Ground under water, drying over ~8 s after the water leaves |
+
+The water is lit like the terrain (sun specular, cascaded shadows) with sky
+reflection (Fresnel), ripples that move with the simulated flow, colour by
+depth, muddy brown where it carries sediment, and foam on fast water.
+
+The per-vertex simulation data reaches the shaders through `TerrainVertex`
+fields that the stock shader only uses for its debug views
+(`mountainMask` = wetness, `grassSuitability` = height change since reset,
+`treeSuitability` = soil depth, `rockSuitability` = bare-rock mask; for the
+water: depth, sediment and velocity). The engine's debug views still work,
+they fall back to the stock shader.
+
+All detail is procedural: at start-up the scene generates two 512² tiling
+lookup textures (value noise with its gradient, and Voronoi cells; 50-150 ms)
+and binds them to texture units 12 and 13. Sampling these instead of hashing
+noise per pixel keeps the shaders cheap on integrated GPUs, and their mipmaps
+remove shimmering in the distance. Measured on Intel UHD (i7-1355U,
+1600x900, simulation frozen so the CPU does not hide the GPU): the new
+shading costs about +4 ms per frame with rock filling the screen
+(42 -> 36 FPS) compared with the stock terrain shader. The water mesh is
+still drawn opaque: the render queue sorts by shader, so a transparent
+surface could be drawn before the terrain.
 
 ---
 
