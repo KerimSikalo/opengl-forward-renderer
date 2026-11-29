@@ -307,6 +307,10 @@ bool ErosionScene::Setup()
     // Thermal erosion (slope collapse) rounds off the narrow, grid-aligned
     // channels that water alone digs into slopes.
     m_params.thermalEnabled = 1;
+    // Flow friction damps waves. Without it (Mei et al.) waves in deep lakes
+    // never die out and their spurious velocity erodes the lake bed, which
+    // makes the water surface spiky and jumping.
+    m_params.fluxDamping = 0.5f;
 
     // River scenario: lift the valley so its floor is above the palette's
     // water/sand height bands (those are meant for a sea-level water plane).
@@ -704,6 +708,10 @@ void ErosionScene::OnTerrainTabUI()
         ImGui::SliderFloat("Rain##w",        &m_params.rainRate,        0.0f, 0.2f, "%.3f");
         ImGui::SliderFloat("Evaporation##w", &m_params.evaporationRate, 0.0f, 0.2f, "%.3f");
         ImGui::SliderFloat("dt##w",          &m_params.dt,              0.002f, 0.05f, "%.3f");
+        ImGui::SliderFloat("Flow friction##w", &m_params.fluxDamping,   0.0f, 3.0f, "%.2f /s");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Damps waves. 0 = no friction (Mei et al.): waves in deep lakes\n"
+                              "never settle and the water surface turns spiky. 0.5 keeps lakes calm.");
         ImGui::Checkbox("Show water##w", &m_showWater);
         ImGui::SliderFloat("Min visible depth##w", &m_minWaterDepth, 0.0f, 2.0f, "%.2f");
         if (ImGui::IsItemHovered())
