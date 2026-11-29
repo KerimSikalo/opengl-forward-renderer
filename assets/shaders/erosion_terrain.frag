@@ -57,6 +57,18 @@ struct Surface
 // a slightly different tilt, so the light breaks on facets the way it does on
 // real jointed rock. On top of that: weathered bumps, fine grain, dirt in the
 // joints, lichen on upward faces, iron stains and layering on steep faces.
+// Weight in [0, 1] for blending axis-aligned patterns along the slope:
+// 1 when downhill (the horizontal part of the normal) runs along z, 0 along x,
+// 0.5 on (nearly) flat ground where downhill is undefined. Changes smoothly
+// with the normal, so a small change of the normal never jumps the pattern.
+float DownhillAlongZ(vec3 Ng)
+{
+    vec2  d2 = Ng.xz * Ng.xz;
+    float s  = d2.x + d2.y;                 // sin^2 of the slope angle
+    float w  = smoothstep(0.2, 0.8, d2.y / max(s, 1e-8));
+    return mix(0.5, w, smoothstep(0.0004, 0.01, s));
+}
+
 Surface RockSurface(vec3 P, vec3 Ng, float wet)
 {
     vec3 w = ErTriplanarWeights(Ng);
@@ -107,8 +119,11 @@ Surface RockSurface(vec3 P, vec3 Ng, float wet)
         float layerY = P.y * 0.30 + 0.8 * h + 1.5 * ErNoise(P.xz * 0.02);
         band    = ErHash(vec2(floor(layerY), 7.0));
         seam    = smoothstep(0.42, 0.49, abs(fract(layerY) - 0.5)) * ErOctaveFade(0.3 * 8.0);
-        vec2 horiz = normalize(vec2(-Ng.z, Ng.x) + vec2(1e-4));
-        streaks = smoothstep(0.55, 0.85, ErNoise(vec2(dot(P.xz, horiz) * 0.7, P.y * 0.04)));
+        // Vertical rain streaks; blended axis-aligned noises for the same
+        // reason as the soil rills (no frame rotated about the world origin).
+        float sx = ErNoise(vec2(P.x * 0.7, P.y * 0.04)); // face runs along x
+        float sz = ErNoise(vec2(P.z * 0.7, P.y * 0.04)); // face runs along z
+        streaks = smoothstep(0.55, 0.85, mix(sz, sx, DownhillAlongZ(Ng)));
     }
 
     // ── Colour ──
@@ -173,9 +188,14 @@ Surface SoilSurface(vec3 P, vec3 Ng, float h01, float slope, float dh)
     float deposit = smoothstep(0.02, 0.40,  dh) * tint;
 
     // Rills: eroded ground is streaked along the downhill direction.
-    vec2  downhill = normalize(Ng.xz + vec2(1e-4));
-    vec2  rillUV   = vec2(dot(xz, vec2(-downhill.y, downhill.x)) * 0.45, dot(xz, downhill) * 0.08);
-    float rill     = ErNoise(rillUV) * 2.0 - 1.0;
+    // Two axis-aligned stretched noises blended by the downhill direction,
+    // NOT one noise in a frame rotated with the normal: rotating about the
+    // world origin made tiny normal changes (at every triangle edge and every
+    // simulation step) shift the pattern by whole streaks, which showed up as
+    // zig-zag contour lines crawling over the eroded ground.
+    float rillZ = ErNoise(vec2(xz.x * 0.45, xz.y * 0.08)); // streaks running along z
+    float rillX = ErNoise(vec2(xz.y * 0.45, xz.x * 0.08)); // streaks running along x
+    float rill  = mix(rillX, rillZ, DownhillAlongZ(Ng)) * 2.0 - 1.0;
     vec3  subsoil  = kSubsoil * (0.88 + 0.14 * rill + 0.15 * fine.x);
     col = mix(col, subsoil, eroded);
 
