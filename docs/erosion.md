@@ -92,7 +92,7 @@ simulation's.
 | | Grid, Seed | 128² / 256² / 512² grid and terrain seed (both reset) |
 | Water | Rain, Evaporation | Water added per second, fraction evaporating per second |
 | | dt | Simulation time step |
-| | Flow friction | Damps waves (default 0.5 /s). At 0 (Mei et al.) waves in deep lakes never settle; their spurious velocity erodes the lake bed and the surface turns spiky |
+| | Wave damping | Slows water only where it flows against the slope (sloshing waves, climbing uphill), default 1 /s; rivers and downhill flow keep full speed. At 0 (Mei et al.) waves in deep lakes never settle; their spurious velocity erodes the lake bed and the surface turns spiky |
 | | Show water, Min visible depth, Deep colour at, Turbidity | Water display only (Turbidity: how quickly sediment makes the water muddy) |
 | Erosion | Enabled | Erosion/deposition and sediment transport on/off |
 | | Kc, Ks, Kd | Sediment capacity, dissolving rate, deposition rate |
