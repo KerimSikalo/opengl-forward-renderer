@@ -312,6 +312,10 @@ bool ErosionScene::Setup()
     // Without it (Mei et al.) waves in deep lakes never die out and their
     // spurious velocity erodes the lake bed: a spiky, jumping water surface.
     m_params.fluxDamping = 1.0f;
+    // Velocity limit |v| <= Fr * sqrt(g d) for erosion: a thin rain film
+    // otherwise gets ~l/dt = 100 m/s, strips all soil in a second and fills
+    // the valleys with flat sediment "beaches".
+    m_params.maxFroude = 1.0f;
 
     // River scenario: lift the valley so its floor is above the palette's
     // water/sand height bands (those are meant for a sea-level water plane).
@@ -735,6 +739,11 @@ void ErosionScene::OnTerrainTabUI()
         ImGui::SliderFloat("Ks dissolve##e",   &m_params.dissolvingRate,   0.0f, 2.0f, "%.2f");
         ImGui::SliderFloat("Kd deposit##e",    &m_params.depositionRate,   0.0f, 2.0f, "%.2f");
         ImGui::SliderFloat("Kdmax depth##e",   &m_params.maxErosionDepth,  0.0f, 2.0f, "%.2f");
+        ImGui::SliderFloat("Max Froude##e",    &m_params.maxFroude,        0.0f, 3.0f, "%.1f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Caps the water speed used for erosion at Fr * sqrt(g * depth).\n"
+                              "0 = no cap (Mei et al.): a thin rain film gets ~100 m/s, strips all\n"
+                              "soil in seconds and fills the valleys with flat sediment.");
         int transport = m_params.sedimentTransport == PRS_TRANSPORT_FLUX ? 0 : 1;
         static const char* kTransport[] = {"Flux (conservative)", "Semi-Lagrangian (Mei)"};
         if (ImGui::Combo("Transport##e", &transport, kTransport, IM_ARRAYSIZE(kTransport)))

@@ -97,6 +97,7 @@ simulation's.
 | Erosion | Enabled | Erosion/deposition and sediment transport on/off |
 | | Kc, Ks, Kd | Sediment capacity, dissolving rate, deposition rate |
 | | Kdmax | Depth at which erosion reaches full strength (Šťava et al. 2008) |
+| | Max Froude | Caps the water speed used for erosion at Fr·√(g·depth), default 1. At 0 (Mei et al.) a thin rain film gets ~l/dt = 100 m/s, strips all soil in seconds and fills valleys with flat sediment |
 | | Transport | *Flux* (conservative, default) or *Semi-Lagrangian* (Mei et al.; loses material, for comparison) |
 | | Thermal erosion, Talus angle, Thermal rate | Slope collapse (on by default): soil steeper than the talus angle (default 33°) slides to lower neighbours, rock stays. Rounds off the narrow channels water digs into slopes |
 | | Show eroded / deposited | Colour eroded ground (subsoil) and deposits (silt, sand); display only |
