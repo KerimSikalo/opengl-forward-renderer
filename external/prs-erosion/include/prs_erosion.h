@@ -46,7 +46,8 @@ extern "C" {
 /* Mijenja se kad se API promijeni na nekompatibilan način. Program može
  * provjeriti da DLL odgovara headeru:
  *   prs_erosion_api_version() == PRS_EROSION_API_VERSION */
-/* 3: PrsErosionParams dobio prigušenje talasa (fluxDamping) i termalnu eroziju
+/* 3: PrsErosionParams dobio prigušenje talasa (fluxDamping), ograničenje
+ *    brzine (maxFroude) i termalnu eroziju
  *    (thermalEnabled, talusAngleDeg, thermalRate); stari programi moraju se
  *    ponovo prevesti s novim headerom. */
 #define PRS_EROSION_API_VERSION 3
@@ -82,6 +83,12 @@ typedef struct PrsErosionParams {
     float rainRate;            /* visina vode dodana svakoj ćeliji u sekundi */
     float evaporationRate;     /* Ke: udio vode koji ispari u sekundi */
     float minDepthForVelocity; /* ispod ove dubine brzina = 0 */
+    /* Najveći Froudeov broj (od verzije 3): |v| <= maxFroude * sqrt(g * d).
+     * 0 = bez ograničenja (Mei, zadano): tanak sloj vode tada dobija brzinu
+     * ~l/dt (100 m/s), erodira cijelo tlo za sekundu i zatrpa doline. 1.0 je
+     * prirodno (tokovi rijetko idu brže od brzine talasa). Mijenja samo
+     * brzinu za eroziju i prikaz, ne i tok vode. */
+    float maxFroude;
 
     int   erosionEnabled;      /* 0 = samo voda, bez erozije i sedimenta */
     float sedimentCapacity;    /* Kc */
