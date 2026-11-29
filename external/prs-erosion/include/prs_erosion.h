@@ -183,6 +183,26 @@ PRS_EROSION_API int prs_erosion_setup_river(PrsErosion* sim, const PrsRiverSetti
 /* `steps` vremenskih koraka zaredom. */
 PRS_EROSION_API void prs_erosion_step(PrsErosion* sim, int steps);
 
+/* ── Paralelizacija (OpenMP) ────────────────────────────────────────────── */
+
+/* Koliko niti koristi prs_erosion_step:
+ *   threads == 1: sekvencijalna referentna verzija (zadano)
+ *   threads >  1: OpenMP s toliko niti
+ *   threads <= 0: OpenMP sa zadanim brojem niti (OMP_NUM_THREADS ili svi
+ *                 logički procesori, vidi prs_erosion_max_threads)
+ * Rezultat simulacije je bit-identičan za svaki broj niti; mijenja se samo
+ * brzina. Postavka ostaje poslije prs_erosion_reset i prs_erosion_setup_river.
+ * Niti se pokreću iz niti koja zove prs_erosion_step. Ako je DLL preveden
+ * bez OpenMP-a, sve radi sekvencijalno. Vraća 1 ako uspije (0 za NULL). */
+PRS_EROSION_API int prs_erosion_set_threads(PrsErosion* sim, int threads);
+
+/* Broj niti koji prs_erosion_step stvarno koristi (1 = sekvencijalno). */
+PRS_EROSION_API int prs_erosion_get_threads(const PrsErosion* sim);
+
+/* Zadani broj OpenMP niti (OMP_NUM_THREADS ili broj logičkih procesora);
+ * 1 ako DLL nije preveden s OpenMP-om. Korisno kao gornja granica slidera. */
+PRS_EROSION_API int prs_erosion_max_threads(void);
+
 /* ── Čitanje stanja ─────────────────────────────────────────────────────── */
 
 PRS_EROSION_API int   prs_erosion_width(const PrsErosion* sim);
