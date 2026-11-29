@@ -97,6 +97,7 @@ simulation's.
 | | Kc, Ks, Kd | Sediment capacity, dissolving rate, deposition rate |
 | | Kdmax | Depth at which erosion reaches full strength (Šťava et al. 2008) |
 | | Transport | *Flux* (conservative, default) or *Semi-Lagrangian* (Mei et al.; loses material, for comparison) |
+| | Thermal erosion, Talus angle, Thermal rate | Slope collapse (on by default): soil steeper than the talus angle (default 33°) slides to lower neighbours, rock stays. Rounds off the narrow channels water digs into slopes |
 | | Show eroded / deposited | Colour eroded ground (subsoil) and deposits (silt, sand); display only |
 | Bedrock | Rock | Where the rock is: *None*, *Uniform soil layer* (default; rock follows the terrain under a soil layer) or *Generator rock mask* (bare rock where the terrain generator marks rock). Restarts the simulation |
 | | Soil depth | Soil thickness above the rock; erosion stops at the rock. Restarts the simulation |

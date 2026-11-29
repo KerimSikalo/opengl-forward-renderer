@@ -304,6 +304,9 @@ bool ErosionScene::Setup()
     // (0.005 / 0.015 = 0.33 m), so the terrain does not flood.
     prs_erosion_default_params(&m_params);
     m_params.rainRate = 0.005f;
+    // Thermal erosion (slope collapse) rounds off the narrow, grid-aligned
+    // channels that water alone digs into slopes.
+    m_params.thermalEnabled = 1;
 
     // River scenario: lift the valley so its floor is above the palette's
     // water/sand height bands (those are meant for a sea-level water plane).
@@ -727,6 +730,16 @@ void ErosionScene::OnTerrainTabUI()
         if (ImGui::Combo("Transport##e", &transport, kTransport, IM_ARRAYSIZE(kTransport)))
             m_params.sedimentTransport = transport == 0 ? PRS_TRANSPORT_FLUX
                                                         : PRS_TRANSPORT_SEMI_LAGRANGIAN;
+        bool thermal = m_params.thermalEnabled != 0;
+        if (ImGui::Checkbox("Thermal erosion##e", &thermal))
+            m_params.thermalEnabled = thermal ? 1 : 0;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Slope collapse: soil steeper than the talus angle slides to lower\n"
+                              "neighbours (rock stays). Smooths the narrow channels the water digs.");
+        ImGui::BeginDisabled(!thermal);
+        ImGui::SliderFloat("Talus angle##e",  &m_params.talusAngleDeg, 15.0f, 60.0f, "%.0f deg");
+        ImGui::SliderFloat("Thermal rate##e", &m_params.thermalRate,   0.0f, 10.0f, "%.1f /s");
+        ImGui::EndDisabled();
         ImGui::Checkbox("Show eroded / deposited##e", &m_showErosionTint);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Eroded ground shows reddish subsoil, deposits show silt and sand.");
