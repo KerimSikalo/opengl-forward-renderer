@@ -92,7 +92,7 @@ private:
 
     // ── Bedrock and scenario ─────────────────────────────────────────────────
     enum BedrockMode { BedrockNone = 0, BedrockUniformSoil, BedrockRockMask };
-    int              m_bedrockMode  = BedrockNone;
+    int              m_bedrockMode  = BedrockUniformSoil; ///< Default: soil layer of m_soilDepth over rock
     float            m_soilDepth    = 1.0f;  ///< Soil thickness above the rock (world units)
     bool             m_riverMode    = false; ///< River scenario replaces the generated terrain
     PrsRiverSettings m_river{};

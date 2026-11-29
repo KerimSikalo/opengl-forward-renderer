@@ -98,7 +98,7 @@ simulation's.
 | | Kdmax | Depth at which erosion reaches full strength (Šťava et al. 2008) |
 | | Transport | *Flux* (conservative, default) or *Semi-Lagrangian* (Mei et al.; loses material, for comparison) |
 | | Show eroded / deposited | Colour eroded ground (subsoil) and deposits (silt, sand); display only |
-| Bedrock | Rock | Where the rock is: *None*, *Uniform soil layer* (rock follows the terrain under a soil layer) or *Generator rock mask* (bare rock where the terrain generator marks rock). Restarts the simulation |
+| Bedrock | Rock | Where the rock is: *None*, *Uniform soil layer* (default; rock follows the terrain under a soil layer) or *Generator rock mask* (bare rock where the terrain generator marks rock). Restarts the simulation |
 | | Soil depth | Soil thickness above the rock; erosion stops at the rock. Restarts the simulation |
 | | Rock erodibility | 0 = rock never erodes, 0.05 = 20x slower than soil, 1 = same as soil (live) |
 | | Show bare rock | Rock material where the soil is gone, stones where it is thin; display only |
