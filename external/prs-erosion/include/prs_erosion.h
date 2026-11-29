@@ -46,8 +46,9 @@ extern "C" {
 /* Mijenja se kad se API promijeni na nekompatibilan način. Program može
  * provjeriti da DLL odgovara headeru:
  *   prs_erosion_api_version() == PRS_EROSION_API_VERSION */
-/* 3: PrsErosionParams dobio termalnu eroziju (thermalEnabled, talusAngleDeg,
- *    thermalRate); stari programi moraju se ponovo prevesti s novim headerom. */
+/* 3: PrsErosionParams dobio trenje u toku (fluxDamping) i termalnu eroziju
+ *    (thermalEnabled, talusAngleDeg, thermalRate); stari programi moraju se
+ *    ponovo prevesti s novim headerom. */
 #define PRS_EROSION_API_VERSION 3
 
 /* Vrijednost u polju stijene koja znači "u ovoj ćeliji nema stijene"
@@ -71,6 +72,11 @@ typedef struct PrsErosionParams {
     float dt;                  /* vremenski korak [s] */
     float gravity;             /* g */
     float pipeArea;            /* A, poprečni presjek virtualne cijevi */
+    /* Trenje u toku [1/s] (od verzije 3): prigušuje talase. 0 = Mei et al.
+     * (zadano), ali tada talasi u dubokim jezerima nikad ne zamru, a njihova
+     * lažna brzina erodira dno: površina postaje nazubljena i skakuće.
+     * 0.5 ih smiri, uz ~15 % manje erozije na padinama. */
+    float fluxDamping;
 
     float rainRate;            /* visina vode dodana svakoj ćeliji u sekundi */
     float evaporationRate;     /* Ke: udio vode koji ispari u sekundi */
