@@ -85,6 +85,10 @@ private:
     bool                                    m_running       = true;
     int                                     m_stepsPerFrame = 4;
     double                                  m_material0     = 0.0;
+    /// Simulation threads (prs_erosion_set_threads): 1 = sequential reference,
+    /// > 1 = OpenMP. Results are identical for every value, only the speed changes.
+    /// 8 was the fastest at 256x256 on the i7-1355U (PRS-Project bench/results).
+    int                                     m_threads       = 8;
 
     // ── Bedrock and scenario ─────────────────────────────────────────────────
     enum BedrockMode { BedrockNone = 0, BedrockUniformSoil, BedrockRockMask };

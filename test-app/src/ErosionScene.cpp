@@ -340,6 +340,8 @@ void ErosionScene::ResetSimulation()
         spdlog::error("[ErosionScene] prs_erosion_create failed: {}", prs_erosion_last_error());
         return;
     }
+    m_threads = std::clamp(m_threads, 1, std::max(1, prs_erosion_max_threads()));
+    prs_erosion_set_threads(m_sim.get(), m_threads);
     if (m_riverMode)
     {
         // The scenario brings its own terrain, bedrock (bare channel) and source.
@@ -674,6 +676,13 @@ void ErosionScene::OnTerrainTabUI()
 
         ImGui::SliderInt("Steps / frame##sim", &m_stepsPerFrame, 1, 64);
 
+        const int maxThreads = std::max(1, prs_erosion_max_threads());
+        if (ImGui::SliderInt("Threads##sim", &m_threads, 1, maxThreads) && m_sim)
+            prs_erosion_set_threads(m_sim.get(), m_threads);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Simulation threads (OpenMP). 1 = sequential reference.\n"
+                              "The result is identical for every value; only the speed changes.");
+
         static const char* kSizes[] = {"128", "256", "512"};
         int sizeIdx = m_gridSize == 128 ? 0 : (m_gridSize == 512 ? 2 : 1);
         if (ImGui::Combo("Grid##sim", &sizeIdx, kSizes, IM_ARRAYSIZE(kSizes)))
@@ -795,6 +804,7 @@ void ErosionScene::OnTerrainTabUI()
         ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextMid);
         Row("Grid",         "%d x %d", W, H);
         Row("Sim step",     "%.3f ms", m_simMsPerStep);
+        Row("Sim threads",  "%d", prs_erosion_get_threads(m_sim.get()));
         Row("Throughput",   "%.1f Mcells/s", m_simMsPerStep > 0.0 ? cells / (m_simMsPerStep * 1e3) : 0.0);
         Row("Mesh update",  "%.2f ms", m_meshMs);
         Row("Steps",        "%lld", st.steps);
