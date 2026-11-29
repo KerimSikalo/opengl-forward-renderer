@@ -38,6 +38,23 @@ vec2 FlowRipples(vec2 xz, vec2 flow, float time)
     return mix(g0, g1, w);
 }
 
+// Foam noise advected along the flow with the same two-phase restart as the
+// ripples. It used to be sampled at xz - flow * time: that offset grows
+// without bound, so after a few minutes a tiny velocity difference between
+// neighbouring pixels shifted the noise by whole periods and the foam broke
+// up into thin white contour lines that followed the velocity field.
+float FlowFoamNoise(vec2 xz, vec2 flow, float time)
+{
+    const float period = 2.0;
+    float ph0 = fract(time / period);
+    float ph1 = fract(time / period + 0.5);
+    float w   = abs(ph0 - 0.5) * 2.0;
+
+    float n0 = ErFbm(xz - flow * (ph0 * period * 0.6), 1.0, 2);
+    float n1 = ErFbm(xz - flow * (ph1 * period * 0.6) + vec2(5.3, 9.1), 1.0, 2);
+    return mix(n0, n1, w);
+}
+
 void main()
 {
     float depth = v_TerrainData.x;
@@ -72,8 +89,7 @@ void main()
     body        = mix(body, kWaterMud * mix(1.0, 0.65, deep), mud);
 
     // ── Foam: fast or turbulent water, and the thin edge along the shore ─────
-    vec2  foamUV   = P.xz * 0.9 - flow * u_Time * 0.6;
-    float foamN    = ErFbm(foamUV, 1.0, 2) * 0.5 + 0.5;
+    float foamN    = FlowFoamNoise(P.xz * 0.9, flow, u_Time) * 0.5 + 0.5;
     float fastFoam = smoothstep(8.0, 20.0, speed) * smoothstep(0.50, 0.80, foamN);
     float edgeFoam = (1.0 - smoothstep(u_MinWaterDepth, u_MinWaterDepth * 1.6, depth))
                    * smoothstep(0.55, 0.85, foamN) * 0.30;
