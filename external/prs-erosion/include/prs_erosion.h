@@ -46,7 +46,9 @@ extern "C" {
 /* Mijenja se kad se API promijeni na nekompatibilan način. Program može
  * provjeriti da DLL odgovara headeru:
  *   prs_erosion_api_version() == PRS_EROSION_API_VERSION */
-#define PRS_EROSION_API_VERSION 2
+/* 3: PrsErosionParams dobio termalnu eroziju (thermalEnabled, talusAngleDeg,
+ *    thermalRate); stari programi moraju se ponovo prevesti s novim headerom. */
+#define PRS_EROSION_API_VERSION 3
 
 /* Vrijednost u polju stijene koja znači "u ovoj ćeliji nema stijene"
  * (najmanji konačan float, -FLT_MAX). */
@@ -85,6 +87,13 @@ typedef struct PrsErosionParams {
     /* Tvrdoća stijene u [0, 1]: 0 = stijena se ne erodira (zadano),
      * 0.05 = 20x sporije od tla, 1 = isto kao tlo. Nema uticaja bez stijene. */
     float rockErodibility;
+
+    /* Termalna erozija (odronjavanje, od verzije 3): tlo strmije od ugla
+     * talusa klizi prema nižim od 8 susjeda; stijena se ne pomjera, ukupni
+     * materijal se čuva. Ublažava oštre, uske kanale koje voda iskopa. */
+    int   thermalEnabled;      /* 0 = isključeno (zadano) */
+    float talusAngleDeg;       /* ugao talusa u stepenima, (0, 90); zadano 33 */
+    float thermalRate;         /* Kt [1/s]: brzina odronjavanja (x dt, najviše 1); zadano 1 */
 } PrsErosionParams;
 
 /* Postavke scenarija "rijeka" (prs_erosion_setup_river). Prvo popuniti s
