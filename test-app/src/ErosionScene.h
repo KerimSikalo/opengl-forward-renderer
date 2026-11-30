@@ -87,10 +87,9 @@ private:
     double                                  m_material0     = 0.0;
     /// Simulation threads (prs_erosion_set_threads): 1 = one thread, > 1 =
     /// OpenMP; every thread runs AVX2 (SSE2 without AVX2). Results are identical
-    /// for every value, only the speed changes. With AVX2, 2 threads were the
-    /// fastest at 256x256 on the i7-1355U (0.19 ms/step vs 0.29 with 8; more
-    /// threads land on the slower E-cores and pay more barriers; PRS-Project
-    /// bench/results/simd_summary.csv). 512x512 prefers 8.
+    /// for every value, only the speed changes. Reset to the fastest value for
+    /// the grid whenever the grid changes (DefaultThreadsForGrid in the .cpp:
+    /// 1 / 2 / 8 for 128 / 256 / 512); 2 matches the default 256 grid.
     int                                     m_threads       = 2;
 
     // ── Bedrock and scenario ─────────────────────────────────────────────────

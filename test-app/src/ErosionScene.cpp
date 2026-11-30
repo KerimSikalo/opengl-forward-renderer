@@ -219,6 +219,22 @@ GLuint UploadLookupTexture(const std::vector<float>& texels, int size)
     return tex;
 }
 
+/// Fastest simulation thread count for a grid size (AVX2 DLL, i7-1355U).
+/// The smaller the grid, the shorter a step, and the more the OpenMP barriers
+/// (8-48 us each) cost compared to the work:
+///   128: 1 thread  0.06 ms/step (2 threads 0.10, 8 threads 0.24)
+///   256: 2 threads 0.19 ms/step (8 threads 0.29)
+///   512: 8 threads 0.60 ms/step (2 threads 0.73)
+/// PRS-Project bench/results/simd_summary.csv; 128 measured separately.
+int DefaultThreadsForGrid(int gridSize)
+{
+    if (gridSize <= 128)
+        return 1;
+    if (gridSize <= 256)
+        return 2;
+    return 8;
+}
+
 } // namespace
 
 ErosionScene::~ErosionScene()
@@ -694,14 +710,18 @@ void ErosionScene::OnTerrainTabUI()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Simulation threads (OpenMP); each thread runs AVX2 SIMD.\n"
                               "The result is identical for every value; only the speed changes.\n"
-                              "2 is fastest at 256x256, 8 at 512x512 (i7-1355U).");
+                              "Set automatically when the grid changes: 1 at 128x128,\n"
+                              "2 at 256x256, 8 at 512x512 (fastest on the i7-1355U).");
 
         static const char* kSizes[] = {"128", "256", "512"};
         int sizeIdx = m_gridSize == 128 ? 0 : (m_gridSize == 512 ? 2 : 1);
         if (ImGui::Combo("Grid##sim", &sizeIdx, kSizes, IM_ARRAYSIZE(kSizes)))
         {
             m_gridSize = sizeIdx == 0 ? 128 : (sizeIdx == 2 ? 512 : 256);
-            ResetSimulation();
+            // Threads follow the grid (fastest measured value); the slider can
+            // still override it until the next grid change.
+            m_threads = DefaultThreadsForGrid(m_gridSize);
+            ResetSimulation(); // clamps m_threads and applies it
         }
         if (ImGui::InputInt("Seed##sim", &m_seed))
             ResetSimulation();
