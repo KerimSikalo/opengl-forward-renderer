@@ -206,15 +206,19 @@ PRS_EROSION_API int prs_erosion_setup_river(PrsErosion* sim, const PrsRiverSetti
 /* `steps` vremenskih koraka zaredom. */
 PRS_EROSION_API void prs_erosion_step(PrsErosion* sim, int steps);
 
-/* ── Paralelizacija (OpenMP) ────────────────────────────────────────────── */
+/* ── Paralelizacija (OpenMP + SIMD) ─────────────────────────────────────── */
 
 /* Koliko niti koristi prs_erosion_step:
- *   threads == 1: sekvencijalna referentna verzija (zadano)
- *   threads >  1: OpenMP s toliko niti
+ *   threads == 1: jedna nit, AVX2 (8 ćelija po instrukciji)
+ *   threads >  1: OpenMP s toliko niti, svaka nit radi AVX2 (od 1024²
+ *                 ćelija naviše protočno, da se manje čita iz RAM-a)
  *   threads <= 0: OpenMP sa zadanim brojem niti (OMP_NUM_THREADS ili svi
  *                 logički procesori, vidi prs_erosion_max_threads)
- * Rezultat simulacije je bit-identičan za svaki broj niti; mijenja se samo
- * brzina. Postavka ostaje poslije prs_erosion_reset i prs_erosion_setup_river.
+ * Bez poziva ove funkcije radi sekvencijalna referentna verzija (1 nit, bez
+ * SIMD-a). Ako procesor nema AVX2, koristi se SSE2 verzija (provjera pri
+ * pokretanju), pa DLL radi i na starijim procesorima.
+ * Rezultat simulacije je bit-identičan za svaki broj niti i sa i bez SIMD-a;
+ * mijenja se samo brzina. Postavka ostaje poslije prs_erosion_reset i prs_erosion_setup_river.
  * Niti se pokreću iz niti koja zove prs_erosion_step. Ako je DLL preveden
  * bez OpenMP-a, sve radi sekvencijalno. Vraća 1 ako uspije (0 za NULL). */
 PRS_EROSION_API int prs_erosion_set_threads(PrsErosion* sim, int threads);
