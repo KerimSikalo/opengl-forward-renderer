@@ -109,6 +109,7 @@ simulation's.
 | | River scenario / Back to terrain | Switches between the generated terrain and the river valley (see below) |
 | | River source | Strength of the river's source (river scenario only; restarts) |
 | Stats | | ms per step, Mcells/s, mesh update time, simulated time, water volume, material drift, bare rock %, soil volume |
+| Atmosphere | Fog Density, Fog Color | Distance fog; **off by default** (density 0) because it washes out the eroded detail on this small domain. About 0.0008 gives a light haze. Fog Color is also the horizon colour in the water reflection |
 
 Camera: WASD + mouse (free-fly), `TAB` frees the mouse for the UI.
 

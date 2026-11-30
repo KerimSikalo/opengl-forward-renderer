@@ -133,7 +133,11 @@ private:
     // ── Per-cell shading data ────────────────────────────────────────────────
     std::vector<float> m_initialTerrain; ///< b at reset, for the eroded/deposited colouring
     std::vector<float> m_wetness;        ///< 0..1, follows the water and dries out slowly
-    float m_fogDensity     = 0.0008f; ///< Lower than TerrainScene: the domain is small and detail matters
+    /// Off by default: the domain is small and fog only washes out the eroded
+    /// detail. "Fog Density" in the Atmosphere section turns it back on
+    /// (0.0008 was the old default). m_fogColor is still the horizon colour in
+    /// the water reflection.
+    float m_fogDensity     = 0.0f;
     glm::vec3 m_fogColor   {0.58f, 0.65f, 0.78f};
 
     // ── Camera ───────────────────────────────────────────────────────────────
