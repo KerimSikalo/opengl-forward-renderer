@@ -692,8 +692,9 @@ void ErosionScene::OnTerrainTabUI()
         if (ImGui::SliderInt("Threads##sim", &m_threads, 1, maxThreads) && m_sim)
             prs_erosion_set_threads(m_sim.get(), m_threads);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Simulation threads (OpenMP). 1 = sequential reference.\n"
-                              "The result is identical for every value; only the speed changes.");
+            ImGui::SetTooltip("Simulation threads (OpenMP); each thread runs AVX2 SIMD.\n"
+                              "The result is identical for every value; only the speed changes.\n"
+                              "2 is fastest at 256x256, 8 at 512x512 (i7-1355U).");
 
         static const char* kSizes[] = {"128", "256", "512"};
         int sizeIdx = m_gridSize == 128 ? 0 : (m_gridSize == 512 ? 2 : 1);

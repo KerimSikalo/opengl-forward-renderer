@@ -85,10 +85,13 @@ private:
     bool                                    m_running       = true;
     int                                     m_stepsPerFrame = 4;
     double                                  m_material0     = 0.0;
-    /// Simulation threads (prs_erosion_set_threads): 1 = sequential reference,
-    /// > 1 = OpenMP. Results are identical for every value, only the speed changes.
-    /// 8 was the fastest at 256x256 on the i7-1355U (PRS-Project bench/results).
-    int                                     m_threads       = 8;
+    /// Simulation threads (prs_erosion_set_threads): 1 = one thread, > 1 =
+    /// OpenMP; every thread runs AVX2 (SSE2 without AVX2). Results are identical
+    /// for every value, only the speed changes. With AVX2, 2 threads were the
+    /// fastest at 256x256 on the i7-1355U (0.19 ms/step vs 0.29 with 8; more
+    /// threads land on the slower E-cores and pay more barriers; PRS-Project
+    /// bench/results/simd_summary.csv). 512x512 prefers 8.
+    int                                     m_threads       = 2;
 
     // ── Bedrock and scenario ─────────────────────────────────────────────────
     enum BedrockMode { BedrockNone = 0, BedrockUniformSoil, BedrockRockMask };

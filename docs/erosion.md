@@ -62,7 +62,8 @@ cmake -S . -B build -DPRS_EROSION_SDK=<install prefix>
 ## What happens each frame
 
 1. `prs_erosion_step(sim, stepsPerFrame)` - N simulation steps on the CPU,
-   on `Threads` OpenMP threads (`prs_erosion_set_threads`, default 8).
+   on `Threads` OpenMP threads (`prs_erosion_set_threads`, default 2), each
+   running AVX2 SIMD (8 cells per instruction; SSE2 on CPUs without AVX2).
 2. Terrain heights (`prs_erosion_terrain`) are copied back into the
    `TerrainHeightfield` (same row-major `z * W + x` layout, Y-up, world units).
 3. `TerrainGenerator::RebuildDerivedData` recomputes normals, slope and
@@ -88,7 +89,7 @@ simulation's.
 | :-- | :-- | :-- |
 | Simulation | Run / Pause, Step, Reset | Start/stop, single step, regenerate terrain and restart |
 | | Steps / frame | Simulation steps per rendered frame (speed vs. FPS) |
-| | Threads | Simulation threads (OpenMP); 1 = sequential reference. The result is bit-identical for every value, only the speed changes. 8 was fastest at 256² on an i7-1355U (2 P + 8 E cores); memory bandwidth limits larger grids to about 2x |
+| | Threads | Simulation threads (OpenMP), each running AVX2 SIMD. The result is bit-identical for every value, only the speed changes. With SIMD, 2 threads are fastest at 256² on an i7-1355U (2 P + 8 E cores; about 8x the sequential reference) and 8 at 512²; more threads only add barrier cost on small grids |
 | | Grid, Seed | 128² / 256² / 512² grid and terrain seed (both reset) |
 | Water | Rain, Evaporation | Water added per second, fraction evaporating per second |
 | | dt | Simulation time step |
