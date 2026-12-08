@@ -25,12 +25,14 @@ The integration touches no engine code (`src/`). It consists of:
 | `external/prs-erosion/bin/prs_erosion.dll` | The simulation; C++ runtime linked in statically, depends only on Windows system DLLs |
 | `external/prs-erosion/lib/` | MinGW import library and `prs_erosion.def` (for `lib.exe /def:` if an MSVC import library is ever needed) |
 | `test-app/src/ErosionScene.*` | The scene |
+| `test-app/src/ErosionObserver.*` | Observer figure and map marker meshes, mouse ray to the terrain (see *Observer*) |
 | `test-app/src/ErosionTextures.*` | Loads the ground textures: decode, mip-map and block-compress (BC1/BC5) on the CPU, three texture arrays |
 | `assets/textures/erosion/` | Six 4K ground layers packed from CC0 Poly Haven scans (~120 MB, see *Ground textures*) |
 | `tools/erosion_textures/` | Download script and packer that make `assets/textures/erosion/` (not needed to run the scene) |
 | `assets/shaders/erosion_common.glsl` | Shared shading code: includes the stock `terrain.frag` unchanged (main renamed) and reuses its lighting and cascaded shadows; noise helpers |
 | `assets/shaders/erosion_terrain.frag` | Terrain material driven by the simulation state (see *Shading*) |
 | `assets/shaders/erosion_water.frag` | Water surface (see *Shading*) |
+| `assets/shaders/erosion_observer.frag` | Observer figure and marker, lit like the terrain |
 | `test-app/CMakeLists.txt`, `test-app/src/main.cpp` | Imported `prs_erosion` target, DLL copied next to `TestApp.exe`; scene registration |
 
 Because the API is plain C (opaque `PrsErosion*` handle, `float` arrays),
@@ -100,6 +102,13 @@ stretched to the full range per map), so *Plains* stays low and flat and
 | | Steps / frame | Simulation steps per rendered frame (speed vs. FPS) |
 | | Threads | Simulation threads (OpenMP), each running AVX2 SIMD. The result is bit-identical for every value, only the speed changes. Changing *Grid* sets it to the fastest value measured on an i7-1355U (2 P + 8 E cores): 1 at 128², 2 at 256² (about 8x the sequential reference), 8 at 512²; more threads only add barrier cost on small grids. The slider still overrides it |
 | | Grid, Seed | 128² / 256² / 512² grid and terrain seed (both reset) |
+| Observer | Place (`P`) | The next left click on the terrain puts the observer there (with the mouse captured: the spot in the screen centre). In the view it moves the observer |
+| | Look around / Leave view (`V`) | Camera at the observer's eyes / back to the free camera where it was |
+| | Look around after placing | Placing also enters the view (default on) |
+| | Position X, Z | Moves the observer (world units) |
+| | Eye height | Above the ground, default 1.7 (a person); higher = a lookout tower |
+| | Figure size, Map marker | Size of the figure seen from the free camera (default 3x); yellow diamond above it, the same size on screen at any distance |
+| | Walk (WASD), speed | WASD walks the observer over the ground in the view (Shift x3); off = it only turns |
 | Terrain | Generator | *Landforms (PRS DLL)* (default, sliders below) or *Engine generator* (the renderer's `TerrainGenerator`, seed only). Restarts the simulation |
 | | Preset | Fills the sliders: *Mixed* (default), *Mountains*, *Plains*, *Hills*, *River valleys*, *Karst depressions*; shows *Custom* once a slider is moved |
 | | Mountains | Share of the map under sharp ridged mountains and their height |
@@ -136,6 +145,38 @@ stretched to the full range per map), so *Plains* stays low and flat and
 | Atmosphere | Fog Density, Fog Color | Distance fog; **off by default** (density 0) because it washes out the eroded detail on this small domain. About 0.0008 gives a light haze. Fog Color is also the horizon colour in the water reflection |
 
 Camera: WASD + mouse (free-fly), `TAB` frees the mouse for the UI.
+
+---
+
+## Observer
+
+A small figure stands on the terrain; *Look around* (`V`) moves the camera to
+its eyes, like Google Street View. There the mouse only turns the view:
+drag with the left button (the picture follows the cursor), hold the right
+button or capture the mouse with `TAB`; the arrow keys turn as well and the
+mouse wheel zooms (field of view). The position is fixed unless *Walk* is on
+(WASD then moves the observer over the ground). *Leave view* returns the
+free camera to where it was.
+
+| Seen from the free camera | From the observer's eyes |
+| :-: | :-: |
+| ![](img/erosion_observer_figure.jpg) | ![](img/erosion_observer_view.jpg) |
+
+- **Placing**: *Place* (`P`), then a left click on the terrain. The click is
+  turned into a ray through the inverse view-projection matrix and marched
+  over the simulation's height grid half a cell at a time; the crossing is
+  refined by bisection. The figure is turned to face away from the camera,
+  so the view starts looking the way the camera did.
+- **It stays on the ground**: every frame, after the simulation step, the
+  figure and the eyes take the bilinear terrain height under them, so the
+  observer sinks when the ground is eroded and rises on deposits. The eye
+  height is smoothed over ~0.1 s so the grid steps do not shake the view; in
+  water deeper than the eye height the eyes stay just above the surface.
+- **Drawing**: the figure (15 boxes and a round head, ~510 vertices) and the
+  marker are two extra render items in the terrain vertex layout, drawn with
+  `terrain.vert` and `erosion_observer.frag`, which reuses the terrain
+  lighting, so they get the sun, cascaded shadows (the figure casts one) and
+  fog. Both are hidden in the view. The cost is negligible.
 
 ---
 
