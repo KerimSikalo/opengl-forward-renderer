@@ -25,6 +25,9 @@ The integration touches no engine code (`src/`). It consists of:
 | `external/prs-erosion/bin/prs_erosion.dll` | The simulation; C++ runtime linked in statically, depends only on Windows system DLLs |
 | `external/prs-erosion/lib/` | MinGW import library and `prs_erosion.def` (for `lib.exe /def:` if an MSVC import library is ever needed) |
 | `test-app/src/ErosionScene.*` | The scene |
+| `test-app/src/ErosionTextures.*` | Loads the ground textures: decode, mip-map and block-compress (BC1/BC5) on the CPU, three texture arrays |
+| `assets/textures/erosion/` | Six 4K ground layers packed from CC0 Poly Haven scans (~120 MB, see *Ground textures*) |
+| `tools/erosion_textures/` | Download script and packer that make `assets/textures/erosion/` (not needed to run the scene) |
 | `assets/shaders/erosion_common.glsl` | Shared shading code: includes the stock `terrain.frag` unchanged (main renamed) and reuses its lighting and cascaded shadows; noise helpers |
 | `assets/shaders/erosion_terrain.frag` | Terrain material driven by the simulation state (see *Shading*) |
 | `assets/shaders/erosion_water.frag` | Water surface (see *Shading*) |
@@ -124,6 +127,11 @@ stretched to the full range per map), so *Plains* stays low and flat and
 | | Show bare rock | Rock material where the soil is gone, stones where it is thin; display only |
 | | River scenario / Back to terrain | Switches between the generated terrain and the river valley (see below) |
 | | River source | Strength of the river's source (river scenario only; restarts) |
+| Ground textures | Photo textures | 4K CC0 scans on (default) or the procedural palette (for comparison; also used when the textures are missing) |
+| | Resolution | 4K / 2K / 1K: reloads the textures smaller (less video memory on weak GPUs) |
+| | Tile scale | Size of one texture repeat, relative to the defaults (grass 40, dirt 7, rock 6, sand 20, snow 10, gravel 6 world units) |
+| | Palette colour | 1 = each scan is recoloured to the palette colour the simulation asks for, the photo gives only the detail; 0 = the scans' own colours |
+| | Normal strength, Height blend | Strength of the scans' normal maps; how much the layers mix by their height maps (0 = plain cross-fade) |
 | Stats | | ms per step, Mcells/s, mesh update time, simulated time, water volume, material drift, bare rock %, soil volume |
 | Atmosphere | Fog Density, Fog Color | Distance fog; **off by default** (density 0) because it washes out the eroded detail on this small domain. About 0.0008 gives a light haze. Fog Color is also the horizon colour in the water reflection |
 
@@ -181,7 +189,58 @@ fields that the stock shader only uses for its debug views
 water: depth, sediment and velocity). The engine's debug views still work,
 they fall back to the stock shader.
 
-All detail is procedural: at start-up the scene generates two 512² tiling
+### Ground textures
+
+With *Photo textures* on (default) the ground uses six CC0 photo scans from
+[Poly Haven](https://polyhaven.com) in 4K: grass, dirt, rock, sand, snow
+and gravel. The simulation decides where each one shows, with the same
+rules as the table above: grass with dirt on moderate slopes and snow on
+high flat ground; dirt where the water eroded; sand where it deposited;
+gravel where the soil over the bedrock is thin; rock on bare bedrock and
+cliffs.
+
+| Procedural palette | Photo textures |
+| :-: | :-: |
+| ![](img/erosion_close_procedural.jpg) | ![](img/erosion_close_textured.jpg) |
+| ![](img/erosion_eroded_procedural.jpg) | ![](img/erosion_eroded_textured.jpg) |
+
+*Top: untouched ground up close. Bottom: after ~75 s of rain (soil stripped
+to the rock on the slopes, sand in the basins).*
+
+- **Colour from the palette, detail from the photo.** Each scan is rescaled
+  so that its average colour becomes the palette colour of the procedural
+  path (lush/dry grass, topsoil/subsoil, silt/sand). Its brightness detail
+  multiplies that colour and its own colour variations (orange stones in the
+  grass) are added on top. The rock layer takes the procedural rock as its
+  colour, so the jointed blocks, layers and rain streaks stay and the scan
+  adds the grain.
+- **Height blend.** Where two layers meet, the higher texels of each win
+  (sand settles between stones, grass grows over dirt from its tufts),
+  instead of a cross-fade.
+- **No visible tiling.** Grass, dirt, sand, snow and gravel are projected from
+  above; a low-frequency noise picks one of eight random offsets per area and
+  blends neighbouring offsets (I. Quilez, *Texture repetition*). Rock uses a
+  triplanar projection (cliffs would stretch from above) with the normals
+  blended as in B. Golus, *Normal mapping for a triplanar shader*.
+- **Memory.** `ErosionTextureSet` decodes the JPEGs on up to 8 threads,
+  builds the mip chains and block-compresses them (stb_dxt; BC1 for colour,
+  BC5 for normal and height/roughness), then uploads three texture arrays
+  with 16x anisotropic filtering: 320 MB of video memory at 4K instead of
+  ~1.3 GB uncompressed, ~2.3 s at start-up on an i7-1355U. Without S3TC
+  support the colour stays uncompressed. *Resolution* 2K / 1K loads a
+  quarter / a sixteenth of that.
+- **Cost.** Intel UHD (i7-1355U), 1920x1080 window, simulation paused, the
+  same close-up view: 37 FPS procedural, 29-30 FPS with the photo textures
+  (about +6 ms per frame). From further away, where the textures are
+  sampled from small mip levels, the difference is smaller.
+
+The packed files, their sources and how to rebuild them:
+[`tools/erosion_textures/README.md`](../tools/erosion_textures/README.md).
+
+### Procedural detail
+
+The procedural palette (and the noise the photo path still uses for weights,
+macro tone and the rock colour) is built from noise: at start-up the scene generates two 512² tiling
 lookup textures (value noise with its gradient, and Voronoi cells; 50-150 ms)
 and binds them to texture units 12 and 13. Sampling these instead of hashing
 noise per pixel keeps the shaders cheap on integrated GPUs, and their mipmaps
