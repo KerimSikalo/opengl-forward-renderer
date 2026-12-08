@@ -60,6 +60,7 @@ public:
     void OnUpdate(float deltaTime, IInputProvider& input) override;
     bool HasTerrainTab() const override { return true; }
     void OnTerrainTabUI() override;
+    void OnImGuiRender() override;
 
 private:
     void ResetSimulation();
@@ -187,8 +188,17 @@ private:
     std::shared_ptr<ShaderProgram> m_observerShader;   ///< terrain.vert + erosion_observer.frag
     std::unique_ptr<MeshBuffer>    m_observerBuffer;
     std::unique_ptr<MeshBuffer>    m_markerBuffer;    ///< Diamond above the figure
+    std::unique_ptr<MeshBuffer>    m_previewBuffer;   ///< Cyan figure: where a click would place it
+    std::unique_ptr<MeshBuffer>    m_previewMarkerBuffer;
     size_t    m_observerIndex      = 0;
     size_t    m_markerIndex        = 0;
+    size_t    m_previewIndex       = 0;
+    size_t    m_previewMarkerIndex = 0;
+    bool      m_pickingBefore      = false;       ///< m_observerPicking last frame (frees the mouse once)
+    bool      m_pickHitValid       = false;       ///< The pick ray hits the terrain this frame
+    glm::vec3 m_pickHit            {0.0f};
+    float     m_pickFacing         = 0.0f;        ///< Facing the figure would get there
+    bool      m_mouseCaptured      = false;       ///< For the crosshair (OnImGuiRender)
     bool      m_showMarker         = true;        ///< Same size on screen at any distance
     bool      m_observerAdded      = false;
     glm::vec2 m_observerXZ         {0.0f, 0.0f};  ///< World position on the ground

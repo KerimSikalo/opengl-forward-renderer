@@ -102,7 +102,7 @@ stretched to the full range per map), so *Plains* stays low and flat and
 | | Steps / frame | Simulation steps per rendered frame (speed vs. FPS) |
 | | Threads | Simulation threads (OpenMP), each running AVX2 SIMD. The result is bit-identical for every value, only the speed changes. Changing *Grid* sets it to the fastest value measured on an i7-1355U (2 P + 8 E cores): 1 at 128², 2 at 256² (about 8x the sequential reference), 8 at 512²; more threads only add barrier cost on small grids. The slider still overrides it |
 | | Grid, Seed | 128² / 256² / 512² grid and terrain seed (both reset) |
-| Observer | Place (`P`) | The next left click on the terrain puts the observer there (with the mouse captured: the spot in the screen centre). In the view it moves the observer |
+| Observer | Place (`P`) | Frees the mouse; a cyan figure follows the cursor over the terrain and the next left click puts the observer there. After `TAB` (mouse captured) a crosshair in the screen centre aims instead. In the view it moves the observer. `P` again cancels |
 | | Look around / Leave view (`V`) | Camera at the observer's eyes / back to the free camera where it was |
 | | Look around after placing | Placing also enters the view (default on) |
 | | Position X, Z | Moves the observer (world units) |
@@ -162,7 +162,11 @@ free camera to where it was.
 | :-: | :-: |
 | ![](img/erosion_observer_figure.jpg) | ![](img/erosion_observer_view.jpg) |
 
-- **Placing**: *Place* (`P`), then a left click on the terrain. The click is
+- **Placing**: *Place* (`P`) frees the mouse, so no `TAB` is needed. While
+  placing, a cyan copy of the figure (with a cyan marker) shows where a
+  click would put it, and a left click places it there. With the mouse
+  captured (`TAB`) a crosshair appears in the screen centre and aims
+  instead of the cursor. Every frame the cursor (or the screen centre) is
   turned into a ray through the inverse view-projection matrix and marched
   over the simulation's height grid half a cell at a time; the crossing is
   refined by bisection. The figure is turned to face away from the camera,

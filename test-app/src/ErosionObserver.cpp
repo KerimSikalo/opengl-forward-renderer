@@ -143,6 +143,17 @@ void BuildMarker(std::vector<TerrainVertex>& vs, std::vector<uint32_t>& is)
     }
 }
 
+void Recolor(std::vector<TerrainVertex>& vs, glm::vec3 albedo, float roughness)
+{
+    for (TerrainVertex& v : vs)
+    {
+        v.materialZone     = albedo.r;
+        v.mountainMask     = albedo.g;
+        v.grassSuitability = albedo.b;
+        v.treeSuitability  = roughness;
+    }
+}
+
 float Grid::Sample(float x, float z) const
 {
     const float gx = std::clamp((x / width + 0.5f) * static_cast<float>(w - 1), 0.0f, static_cast<float>(w - 1));

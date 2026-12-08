@@ -24,6 +24,10 @@ void BuildFigure(std::vector<TerrainVertex>& vertices, std::vector<uint32_t>& in
 /// diamond (octahedron), 1 unit tall, centred at the origin.
 void BuildMarker(std::vector<TerrainVertex>& vertices, std::vector<uint32_t>& indices);
 
+/// Paints every vertex one colour (the preview that shows where a click would
+/// put the figure).
+void Recolor(std::vector<TerrainVertex>& vertices, glm::vec3 albedo, float roughness);
+
 /// A row-major W x H grid of values over the world rectangle
 /// [-width/2, width/2] x [-depth/2, depth/2] (x along the rows, z down the
 /// columns), as the simulation stores terrain height and water depth.

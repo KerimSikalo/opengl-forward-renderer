@@ -861,6 +861,29 @@ void ErosionScene::CreateObserver()
     marker.flags.receiveShadow = false;
     marker.flags.visible       = false;
     m_markerIndex   = AddObject(marker);
+
+    // Preview while placing: the same figure and marker, all cyan.
+    auto makeBuffer = [&](std::unique_ptr<MeshBuffer>& buffer) {
+        buffer = std::make_unique<MeshBuffer>(
+            vertices.data(),
+            static_cast<GLsizeiptr>(vertices.size() * sizeof(TerrainVertex)),
+            static_cast<GLsizei>(vertices.size()),
+            indices.data(),
+            static_cast<GLsizei>(indices.size()),
+            TerrainVertexLayout(),
+            GL_STATIC_DRAW);
+    };
+    const glm::vec3 kPreviewColor(0.05f, 0.55f, 0.85f);
+    erosion_observer::Recolor(vertices, kPreviewColor, 0.4f);
+    makeBuffer(m_previewMarkerBuffer);
+    erosion_observer::BuildFigure(vertices, indices);
+    erosion_observer::Recolor(vertices, kPreviewColor, 0.4f);
+    makeBuffer(m_previewBuffer);
+    RenderItem preview = marker;
+    preview.mesh         = m_previewBuffer.get();
+    m_previewIndex       = AddObject(preview);
+    preview.mesh         = m_previewMarkerBuffer.get();
+    m_previewMarkerIndex = AddObject(preview);
     m_observerAdded = true;
 }
 
@@ -913,31 +936,42 @@ void ErosionScene::UpdateObserver(float deltaTime, IInputProvider& input)
     if (input.IsKeyPressed(GLFW_KEY_V))
         SetObserverView(!m_observerView);
 
-    // Placing: the next left click on the terrain (InputManager drops clicks
-    // on the UI). With the mouse captured (TAB) the ray goes through the
-    // screen centre instead of the cursor.
-    if (m_observerPicking && input.IsMouseButtonPressed(GLFW_MOUSE_BUTTON_LEFT))
+    // Turning placing on frees the mouse, so the cursor shows at once
+    // (TAB captures it again; then the screen centre is used, see below).
+    if (m_observerPicking && !m_pickingBefore)
+        input.SetMouseCaptured(false);
+    m_pickingBefore = m_observerPicking;
+    m_mouseCaptured = input.IsMouseCaptured();
+
+    // Placing: a ray through the cursor, or through the screen centre (the
+    // crosshair) while the mouse is captured, is tested against the terrain
+    // every frame for the preview; the next left click places the figure
+    // there (InputManager drops clicks on the UI).
+    m_pickHitValid = false;
+    if (m_observerPicking && (m_mouseCaptured || !io.WantCaptureMouse))
     {
         glm::vec2 ndc(0.0f);
-        if (!input.IsMouseCaptured() && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+        if (!m_mouseCaptured && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
             ndc = {2.0f * io.MousePos.x / io.DisplaySize.x - 1.0f, 1.0f - 2.0f * io.MousePos.y / io.DisplaySize.y};
-        glm::vec3 origin, dir, hit;
+        glm::vec3 origin, dir;
         erosion_observer::ScreenRay(glm::inverse(cam.GetViewProjection()), ndc, origin, dir);
-        if (erosion_observer::RayHitTerrain(ground, origin, dir, 4000.0f, hit))
-        {
-            // From the free-fly camera the figure faces away from it, so the
-            // view starts looking the same way the camera did.
-            if (!m_observerView)
-            {
-                const glm::vec2 away(hit.x - origin.x, hit.z - origin.z);
-                if (glm::length(away) > 1e-3f)
-                    m_observerFacing = glm::degrees(std::atan2(away.y, away.x));
-            }
-            PlaceObserver(hit);
-            m_observerPicking = false;
-            if (m_observerViewOnPlace)
-                SetObserverView(true);
-        }
+        m_pickHitValid = erosion_observer::RayHitTerrain(ground, origin, dir, 4000.0f, m_pickHit);
+        // From the free-fly camera the figure faces away from it, so the view
+        // starts looking the same way the camera did; in the view it keeps
+        // the direction it looks in.
+        m_pickFacing = m_observerFacing;
+        const glm::vec2 away(m_pickHit.x - origin.x, m_pickHit.z - origin.z);
+        if (!m_observerView && glm::length(away) > 1e-3f)
+            m_pickFacing = glm::degrees(std::atan2(away.y, away.x));
+    }
+    if (m_pickHitValid && input.IsMouseButtonPressed(GLFW_MOUSE_BUTTON_LEFT))
+    {
+        m_observerFacing = m_pickFacing;
+        PlaceObserver(m_pickHit);
+        m_observerPicking = m_pickingBefore = false;
+        m_pickHitValid    = false;
+        if (m_observerViewOnPlace)
+            SetObserverView(true);
     }
 
     if (m_observerView)
@@ -1024,6 +1058,53 @@ void ErosionScene::UpdateObserver(float deltaTime, IInputProvider& input)
         marker.transform.SetTranslation(head + glm::vec3(0.0f, 0.9f * size, 0.0f));
         marker.transform.SetRotation(glm::angleAxis(glm::radians(60.0f * m_time), glm::vec3(0.0f, 1.0f, 0.0f)));
         marker.transform.SetScale(glm::vec3(size));
+
+        // Preview of the spot under the cursor / crosshair.
+        const glm::vec3 previewHead = m_pickHit + glm::vec3(0.0f, erosion_observer::kFigureHeight * m_observerScale, 0.0f);
+        const float     previewSize = std::max(1.0f, 0.03f * glm::length(cam.GetPosition() - previewHead));
+        RenderItem& preview  = GetObject(m_previewIndex);
+        preview.flags.visible = m_observerShader && m_pickHitValid;
+        preview.transform.SetTranslation(m_pickHit - glm::vec3(0.0f, 0.05f * m_observerScale, 0.0f));
+        preview.transform.SetRotation(glm::angleAxis(glm::radians(90.0f - m_pickFacing), glm::vec3(0.0f, 1.0f, 0.0f)));
+        preview.transform.SetScale(glm::vec3(m_observerScale));
+        RenderItem& previewMarker  = GetObject(m_previewMarkerIndex);
+        previewMarker.flags.visible = m_observerShader && m_pickHitValid;
+        previewMarker.transform.SetTranslation(previewHead + glm::vec3(0.0f, 0.9f * previewSize, 0.0f));
+        previewMarker.transform.SetRotation(marker.transform.GetRotation());
+        previewMarker.transform.SetScale(glm::vec3(previewSize));
+    }
+}
+
+void ErosionScene::OnImGuiRender()
+{
+    if (!m_observerPicking)
+        return;
+    ImDrawList*  draw = ImGui::GetForegroundDrawList();
+    const ImU32  ink  = IM_COL32(40, 170, 240, 255);
+    const ImU32  halo = IM_COL32(0, 0, 0, 200);
+    if (m_mouseCaptured)
+    {
+        // Crosshair: the mouse is captured, so the screen centre is aimed at.
+        const ImVec2 c(0.5f * ImGui::GetIO().DisplaySize.x, 0.5f * ImGui::GetIO().DisplaySize.y);
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            const ImU32 col = pass == 0 ? halo : ink;
+            const float w   = pass == 0 ? 4.0f : 2.0f;
+            draw->AddCircle(c, 14.0f, col, 32, w);
+            draw->AddLine({c.x - 24.0f, c.y}, {c.x - 8.0f, c.y}, col, w);
+            draw->AddLine({c.x + 8.0f, c.y}, {c.x + 24.0f, c.y}, col, w);
+            draw->AddLine({c.x, c.y - 24.0f}, {c.x, c.y - 8.0f}, col, w);
+            draw->AddLine({c.x, c.y + 8.0f}, {c.x, c.y + 24.0f}, col, w);
+        }
+        const char* hint = m_pickHitValid ? "Click to place" : "Aim at the terrain";
+        draw->AddText({c.x + 21.0f, c.y + 19.0f}, halo, hint);
+        draw->AddText({c.x + 20.0f, c.y + 18.0f}, ink, hint);
+    }
+    else if (m_pickHitValid)
+    {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        draw->AddText({m.x + 17.0f, m.y + 13.0f}, halo, "Click to place");
+        draw->AddText({m.x + 16.0f, m.y + 12.0f}, ink, "Click to place");
     }
 }
 
@@ -1085,8 +1166,9 @@ void ErosionScene::OnTerrainTabUI()
         if (m_observerPicking)
             ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Then left-click a spot on the terrain (TAB frees the mouse).\n"
-                              "With the mouse captured, the spot in the screen centre is used.\n"
+            ImGui::SetTooltip("Frees the mouse; then left-click a spot on the terrain\n"
+                              "(the cyan figure shows where). After TAB (mouse captured)\n"
+                              "aim with the crosshair in the screen centre and click.\n"
                               "In the view, placing again moves the observer there.");
         ImGui::SameLine();
         if (ImGui::Button(m_observerView ? "Leave view (V)##obs" : "Look around (V)##obs", ImVec2(-1, 0)))
