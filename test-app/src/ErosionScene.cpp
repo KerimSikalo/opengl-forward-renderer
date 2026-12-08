@@ -32,6 +32,23 @@ double MsSince(Clock::time_point t0)
     return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
 }
 
+// Landform presets: starting points for the terrain sliders. Each one leans on
+// one layer of the generator (prs_erosion_generate_terrain).
+struct LandformPreset
+{
+    const char* name;
+    float featureSize, mountains, plains, valleys, karst, roughness, warp;
+};
+constexpr LandformPreset kLandformPresets[] = {
+    // name              size   mount  plain  vall   karst  rough  warp
+    {"Mixed",            0.50f, 0.50f, 0.30f, 0.40f, 0.00f, 0.50f, 0.50f},
+    {"Mountains",        0.60f, 0.90f, 0.00f, 0.50f, 0.00f, 0.60f, 0.50f},
+    {"Plains",           0.70f, 0.10f, 0.85f, 0.35f, 0.00f, 0.40f, 0.50f},
+    {"Hills",            0.30f, 0.20f, 0.10f, 0.40f, 0.00f, 0.50f, 0.50f},
+    {"River valleys",    0.50f, 0.50f, 0.20f, 1.00f, 0.00f, 0.50f, 0.50f},
+    {"Karst depressions",0.50f, 0.30f, 0.10f, 0.15f, 0.90f, 0.60f, 0.50f},
+};
+
 // Same zone roughness/metallic table as TerrainScene (terrain.frag needs them).
 constexpr float kZoneRoughness[7] = {0.20f, 0.35f, 0.80f, 0.90f, 0.92f, 0.85f, 0.55f};
 constexpr float kZoneMetallic[7]  = {0.05f, 0.02f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f};
@@ -315,6 +332,11 @@ bool ErosionScene::Setup()
         return false;
     }
 
+    // Landform sliders start from the library defaults ("Mixed" preset); the
+    // height range matches the engine generator so the palette bands fit.
+    prs_erosion_default_terrain_settings(&m_landform);
+    m_landform.heightScale = m_genSettings.heightScale;
+
     // Simulation defaults for the demo: light steady rain, everything else from
     // the library defaults. Rain/evaporation equilibrium on flat ground is rain / Ke
     // (0.005 / 0.015 = 0.33 m), so the terrain does not flood.
@@ -343,24 +365,99 @@ bool ErosionScene::Setup()
     return true;
 }
 
+void ErosionScene::GenerateLandformHeights(std::vector<float>& out)
+{
+    m_landform.seed        = static_cast<uint32_t>(m_seed);
+    m_landform.heightScale = m_genSettings.heightScale;
+    out.resize(static_cast<std::size_t>(m_gridSize) * m_gridSize);
+    // All threads: the cells are independent, so generation scales well
+    // (256^2 in ~1-2 ms), independent of the simulation thread setting.
+    const auto t0 = Clock::now();
+    if (!prs_erosion_generate_terrain(&m_landform, m_gridSize, m_gridSize, 0, out.data()))
+        spdlog::error("[ErosionScene] prs_erosion_generate_terrain failed: {}", prs_erosion_last_error());
+    m_genMs = MsSince(t0);
+}
+
+void ErosionScene::RegenerateTerrain()
+{
+    if (!m_sim || m_riverMode || m_terrainSource != TerrainLandform ||
+        prs_erosion_width(m_sim.get()) != m_gridSize)
+    {
+        ResetSimulation();
+        return;
+    }
+    std::vector<float> terrain;
+    GenerateLandformHeights(terrain);
+    // Same grid, same handle: reset keeps the parameters and threads but
+    // rebuilds the grid, so the bedrock is applied again.
+    for (std::size_t i = 0; i < terrain.size(); ++i)
+    {
+        m_heightfield.samples[i].height           = terrain[i];
+        m_heightfield.samples[i].normalizedHeight = terrain[i] / m_genSettings.heightScale;
+    }
+    TerrainGenerator::RebuildDerivedData(m_heightfield, m_classSettings); // rockMask for ApplyBedrock
+    if (!prs_erosion_reset(m_sim.get(), terrain.data()))
+    {
+        spdlog::error("[ErosionScene] prs_erosion_reset failed: {}", prs_erosion_last_error());
+        return;
+    }
+    ApplyBedrock();
+
+    PrsErosionStats stats{};
+    prs_erosion_get_stats(m_sim.get(), &stats);
+    m_material0 = stats.totalMaterial;
+    const float* b0 = prs_erosion_terrain(m_sim.get());
+    m_initialTerrain.assign(b0, b0 + terrain.size());
+    m_wetness.assign(terrain.size(), 0.0f);
+    // The mesh follows in OnUpdate (it rewrites the vertices every frame).
+}
+
 void ErosionScene::ResetSimulation()
 {
-    // ── Initial terrain from the renderer's generator (its own erosion off) ──
-    m_genSettings.gridWidth             = static_cast<uint32_t>(m_gridSize);
-    m_genSettings.gridHeight            = static_cast<uint32_t>(m_gridSize);
-    m_genSettings.seed                  = static_cast<uint32_t>(m_seed);
-    m_genSettings.erosionEnabled        = false;
-    m_genSettings.thermalErosionEnabled = false;
-    m_genSettings.useHeightmap          = false;
-    m_heightfield = TerrainGenerator::GenerateHeightfield(m_genSettings, m_classSettings);
+    m_genSettings.gridWidth  = static_cast<uint32_t>(m_gridSize);
+    m_genSettings.gridHeight = static_cast<uint32_t>(m_gridSize);
+    m_genSettings.seed       = static_cast<uint32_t>(m_seed);
 
-    // ── Copy heights into the simulation grid (same row-major z * W + x layout) ──
+    std::vector<float> terrain;
+    if (m_terrainSource == TerrainLandform && !m_riverMode)
+    {
+        // ── Initial terrain from the landform generator in prs_erosion.dll ──
+        GenerateLandformHeights(terrain);
+        // Heightfield container for the mesh builder; normals, zones and the
+        // rock mask are derived from the heights.
+        m_heightfield          = TerrainHeightfield{};
+        m_heightfield.width    = static_cast<uint32_t>(m_gridSize);
+        m_heightfield.height   = static_cast<uint32_t>(m_gridSize);
+        m_heightfield.settings = m_genSettings;
+        m_heightfield.samples.assign(terrain.size(), TerrainSample{});
+        for (std::size_t i = 0; i < terrain.size(); ++i)
+        {
+            m_heightfield.samples[i].height           = terrain[i];
+            m_heightfield.samples[i].normalizedHeight = terrain[i] / m_genSettings.heightScale;
+        }
+        m_heightfield.minHeight = 0.0f;
+        m_heightfield.maxHeight = m_genSettings.heightScale;
+        TerrainGenerator::RebuildDerivedData(m_heightfield, m_classSettings);
+    }
+    else
+    {
+        // ── Initial terrain from the renderer's generator (its own erosion off) ──
+        // (The river scenario replaces the heights anyway.)
+        m_genSettings.erosionEnabled        = false;
+        m_genSettings.thermalErosionEnabled = false;
+        m_genSettings.useHeightmap          = false;
+        const auto t0 = Clock::now();
+        m_heightfield = TerrainGenerator::GenerateHeightfield(m_genSettings, m_classSettings);
+        m_genMs = MsSince(t0);
+        terrain.resize(m_heightfield.samples.size());
+        for (std::size_t i = 0; i < terrain.size(); ++i)
+            terrain[i] = m_heightfield.samples[i].height;
+    }
+
+    // ── Heights into the simulation grid (same row-major z * W + x layout) ──
     const int   W        = static_cast<int>(m_heightfield.width);
     const int   H        = static_cast<int>(m_heightfield.height);
     const float cellSize = m_genSettings.worldWidth / static_cast<float>(W - 1); // matches TerrainMeshBuilder
-    std::vector<float> terrain(static_cast<std::size_t>(W) * H);
-    for (std::size_t i = 0; i < terrain.size(); ++i)
-        terrain[i] = m_heightfield.samples[i].height;
 
     m_sim.reset(prs_erosion_create(W, H, cellSize, terrain.data(), &m_params));
     if (!m_sim)
@@ -725,6 +822,90 @@ void ErosionScene::OnTerrainTabUI()
         }
         if (ImGui::InputInt("Seed##sim", &m_seed))
             ResetSimulation();
+        ImGui::Spacing();
+    }
+
+    // ── Terrain generation ───────────────────────────────────────────────────
+    if (SectionHeader("Terrain"))
+    {
+        ImGui::BeginDisabled(m_riverMode);
+        static const char* kSources[] = {"Landforms (PRS DLL)", "Engine generator"};
+        if (ImGui::Combo("Generator##t", &m_terrainSource, kSources, IM_ARRAYSIZE(kSources)))
+            ResetSimulation();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Landforms: our generator in prs_erosion.dll, controlled by the sliders\n"
+                              "below (SIMD + OpenMP, regenerates while you drag).\n"
+                              "Engine generator: the renderer's TerrainGenerator (seed only).\n"
+                              "(The river scenario brings its own terrain.)");
+
+        if (m_terrainSource == TerrainLandform)
+        {
+            // Presets fill the sliders; the sliders can then be tuned further
+            // (the combo then shows "Custom").
+            const LandformPreset& cur = kLandformPresets[m_landformPreset];
+            const bool matches = cur.featureSize == m_landform.featureSize &&
+                                 cur.mountains == m_landform.mountains && cur.plains == m_landform.plains &&
+                                 cur.valleys == m_landform.valleys && cur.karst == m_landform.karst &&
+                                 cur.roughness == m_landform.roughness && cur.warp == m_landform.warp;
+            const char* presetName = matches ? cur.name : "Custom";
+            if (ImGui::BeginCombo("Preset##t", presetName))
+            {
+                for (int i = 0; i < IM_ARRAYSIZE(kLandformPresets); ++i)
+                {
+                    if (ImGui::Selectable(kLandformPresets[i].name, i == m_landformPreset))
+                    {
+                        const LandformPreset& p = kLandformPresets[i];
+                        m_landformPreset       = i;
+                        m_landform.featureSize = p.featureSize;
+                        m_landform.mountains   = p.mountains;
+                        m_landform.plains      = p.plains;
+                        m_landform.valleys     = p.valleys;
+                        m_landform.karst       = p.karst;
+                        m_landform.roughness   = p.roughness;
+                        m_landform.warp        = p.warp;
+                        RegenerateTerrain();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+
+            // Each slider regenerates the terrain: live while dragging, or
+            // once on release when "Live preview" is off (large grids).
+            bool changed = false;
+            auto TerrainSlider = [&](const char* label, float* v, const char* tip) {
+                const bool moved = ImGui::SliderFloat(label, v, 0.0f, 1.0f, "%.2f");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", tip);
+                if ((moved && m_liveTerrain) || (!m_liveTerrain && ImGui::IsItemDeactivatedAfterEdit()))
+                    changed = true;
+            };
+            TerrainSlider("Mountains##t",    &m_landform.mountains,
+                          "How much of the map is covered by sharp ridged mountains, and how high they are.");
+            TerrainSlider("Plains##t",       &m_landform.plains,
+                          "How much of the map is low, flat plain (mountains do not grow there).");
+            TerrainSlider("Valleys##t",      &m_landform.valleys,
+                          "Network of winding valleys; rain water collects and flows along them.");
+            TerrainSlider("Karst (uvale)##t", &m_landform.karst,
+                          "Closed karst depressions with a flat floor; they fill up into lakes.");
+            TerrainSlider("Roughness##t",    &m_landform.roughness,
+                          "Amount of small detail on top of the large shapes.");
+            TerrainSlider("Feature size##t", &m_landform.featureSize,
+                          "0 = many small hills, 1 = a few large landforms.");
+            TerrainSlider("Warp##t",         &m_landform.warp,
+                          "How twisted the ridges and valleys are (domain warp).");
+            if (changed)
+                RegenerateTerrain();
+
+            ImGui::Checkbox("Live preview##t", &m_liveTerrain);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Regenerate while a slider is dragged (restarts the simulation).\n"
+                                  "Off: only when the slider is released.");
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
+            ImGui::Text("generated in %.1f ms", m_genMs);
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndDisabled();
         ImGui::Spacing();
     }
 

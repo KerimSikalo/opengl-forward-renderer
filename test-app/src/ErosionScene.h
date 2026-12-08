@@ -18,8 +18,12 @@ class ShaderProgram;
 
 /// Real-time hydraulic erosion on top of the procedural terrain.
 ///
-/// The initial heightfield comes from TerrainGenerator (with its own droplet
-/// erosion disabled). The simulation itself is prs_erosion.dll from PRS-Project
+/// The initial heightfield comes from the landform generator in prs_erosion.dll
+/// (prs_erosion_generate_terrain: sliders for mountains, plains, valleys, karst
+/// depressions, roughness, feature size and warp, plus presets; SIMD + OpenMP,
+/// a few ms, so the terrain follows a slider while it is dragged), or from the
+/// engine's TerrainGenerator (its own droplet erosion disabled) for comparison.
+/// The simulation itself is prs_erosion.dll from PRS-Project
 /// (C API in prs_erosion.h): virtual pipe shallow-water model (Mei et al. 2007)
 /// with erosion, deposition, sediment transport and evaporation. Every frame the
 /// scene runs a few simulation steps, copies terrain heights back into the
@@ -57,6 +61,12 @@ public:
 
 private:
     void ResetSimulation();
+    /// Landform heights for the current grid into `out` (m_landform + m_seed).
+    void GenerateLandformHeights(std::vector<float>& out);
+    /// New landform terrain into the existing simulation (same grid): cheaper
+    /// than ResetSimulation, used while a terrain slider is dragged. Falls back
+    /// to ResetSimulation when the grid, scenario or source does not allow it.
+    void RegenerateTerrain();
     void ApplyBedrock();
     void SyncHeightfieldFromSimulation();
     void RebuildMeshes(bool recreateBuffers);
@@ -74,6 +84,14 @@ private:
     TerrainMeshData               m_meshData;
     int                           m_gridSize = 256;
     int                           m_seed     = 42;
+    /// Where the initial terrain comes from: our landform generator in
+    /// prs_erosion.dll (default) or the engine's TerrainGenerator.
+    enum TerrainSource { TerrainLandform = 0, TerrainEngine };
+    int                           m_terrainSource  = TerrainLandform;
+    PrsTerrainSettings            m_landform{};          ///< Slider values (seed comes from m_seed)
+    int                           m_landformPreset = 0;  ///< Last chosen preset (UI only)
+    bool                          m_liveTerrain    = true; ///< Regenerate while a slider is dragged
+    double                        m_genMs          = 0.0;  ///< Last terrain generation time [ms]
 
     // ── Simulation (prs_erosion.dll) ─────────────────────────────────────────
     struct SimDeleter

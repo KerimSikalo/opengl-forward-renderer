@@ -77,9 +77,15 @@ cmake -S . -B build -DPRS_EROSION_SDK=<install prefix>
    the terrain and discarded in the shader, so the rain film on slopes is
    hidden and the shoreline is smooth.
 
-The initial terrain comes from `TerrainGenerator` with its own droplet
-erosion and thermal erosion disabled, so all erosion you see is the
-simulation's.
+The initial terrain comes from the landform generator in the DLL
+(`prs_erosion_generate_terrain`, API version 4), or optionally from
+`TerrainGenerator` with its own droplet erosion and thermal erosion disabled.
+Either way all erosion you see is the simulation's. The landform generator
+evaluates every cell independently (SIMD + OpenMP, bit-identical for any
+thread count), so a 256² terrain takes a couple of milliseconds and the
+terrain follows a slider while it is dragged. Its heights are absolute (not
+stretched to the full range per map), so *Plains* stays low and flat and
+*Mountains* stays high on every seed.
 
 ---
 
@@ -91,6 +97,16 @@ simulation's.
 | | Steps / frame | Simulation steps per rendered frame (speed vs. FPS) |
 | | Threads | Simulation threads (OpenMP), each running AVX2 SIMD. The result is bit-identical for every value, only the speed changes. Changing *Grid* sets it to the fastest value measured on an i7-1355U (2 P + 8 E cores): 1 at 128², 2 at 256² (about 8x the sequential reference), 8 at 512²; more threads only add barrier cost on small grids. The slider still overrides it |
 | | Grid, Seed | 128² / 256² / 512² grid and terrain seed (both reset) |
+| Terrain | Generator | *Landforms (PRS DLL)* (default, sliders below) or *Engine generator* (the renderer's `TerrainGenerator`, seed only). Restarts the simulation |
+| | Preset | Fills the sliders: *Mixed* (default), *Mountains*, *Plains*, *Hills*, *River valleys*, *Karst depressions*; shows *Custom* once a slider is moved |
+| | Mountains | Share of the map under sharp ridged mountains and their height |
+| | Plains | Share of the map that is low and flat (no mountains there) |
+| | Valleys | Network of winding valleys; rain water gathers and flows along them |
+| | Karst (uvale) | Closed karst depressions with a flat floor; they fill up into lakes |
+| | Roughness | Small detail on top of the large shapes |
+| | Feature size | 0 = many small hills, 1 = a few large landforms |
+| | Warp | How twisted ridges and valleys are (domain warp) |
+| | Live preview | On: the terrain is regenerated while a slider is dragged (restarts the simulation each time). Off: only on release. The generation time is shown next to it |
 | Water | Rain, Evaporation | Water added per second, fraction evaporating per second |
 | | dt | Simulation time step |
 | | Wave damping | Slows water only where it flows against the slope (sloshing waves, climbing uphill), default 1 /s; rivers and downhill flow keep full speed. At 0 (Mei et al.) waves in deep lakes never settle; their spurious velocity erodes the lake bed and the surface turns spiky |
