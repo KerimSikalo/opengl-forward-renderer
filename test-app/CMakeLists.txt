@@ -31,6 +31,8 @@ add_executable(${PROJECT_NAME}
         src/ErosionScene.cpp
         src/ErosionTextures.h
         src/ErosionTextures.cpp
+        src/ErosionTextureData.h
+        src/ErosionTextureData.cpp
 )
 
 # ── PRS-Project erosion simulation (prebuilt DLL, C API) ─────────────────────
@@ -83,4 +85,16 @@ if(TARGET stb)
     target_link_libraries(ErosionTexturePack PRIVATE stb)
 else()
     target_include_directories(ErosionTexturePack PRIVATE ${stb_SOURCE_DIR})
+endif()
+
+# Offline benchmark of the CPU stage of the texture loading (decode, mip-map,
+# compress) for several sizes and thread counts:
+#   cmake --build build --target ErosionTextureBench
+add_executable(ErosionTextureBench EXCLUDE_FROM_ALL
+        ${CMAKE_SOURCE_DIR}/tools/erosion_textures/load_bench.cpp
+        src/ErosionTextureData.cpp)
+if(TARGET stb)
+    target_link_libraries(ErosionTextureBench PRIVATE stb)
+else()
+    target_include_directories(ErosionTextureBench PRIVATE ${stb_SOURCE_DIR})
 endif()

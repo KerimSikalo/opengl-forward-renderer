@@ -15,7 +15,7 @@
 ///
 /// The JPEG files are decoded, mip-mapped and block-compressed on the CPU on
 /// all cores (stb_image + stb_dxt), so a 4096² set takes ~0.3 GB of video
-/// memory instead of ~1.3 GB uncompressed. Without S3TC support the textures
+/// memory instead of ~1 GB uncompressed (RGBA8 + RG8 + RG8). Without S3TC support the textures
 /// stay uncompressed.
 class ErosionTextureSet
 {
@@ -31,8 +31,10 @@ public:
 
     /// Loads <dir>/<layer>_{albedo,normal,rough}.jpg. Textures larger than
     /// maxSize are halved until they fit (4096 / 2048 / 1024 ...). Replaces a
-    /// previously loaded set. Blocking; returns false (and keeps nothing) on error.
-    bool Load(const std::string& dir, int maxSize);
+    /// previously loaded set. Blocking; returns false (and keeps the previous
+    /// set) on error. threads: CPU workers for decoding and compression
+    /// (ErosionTextureData.h; <= 0 = min(hardware threads, 12)).
+    bool Load(const std::string& dir, int maxSize, int threads = 0);
     void Release();
 
     /// Binds the three arrays to texture units unit, unit + 1, unit + 2.
