@@ -30,10 +30,10 @@ chroma (4:4:4), so the three channels do not bleed into each other. 18 files,
 ~120 MB (the raw Poly Haven maps, five per layer, are ~220 MB).
 
 At start-up `ErosionTextureSet` (`test-app/src/ErosionTextures.cpp`) decodes
-them on up to 8 threads, builds the mip chains (sRGB-correct for the colour),
+them on up to 12 threads (one per job), builds the mip chains (sRGB-correct for the colour),
 block-compresses them (stb_dxt: BC1 for colour, BC5 for normal and
 height/roughness) and uploads three texture arrays: ~320 MB of video memory
-at 4K instead of ~1.3 GB uncompressed, loaded in ~2.3 s on an i7-1355U. The
+at 4K instead of ~1 GB uncompressed (RGBA8 + RG8 + RG8), loaded in 1.7-2.2 s on an i7-1355U (the CPU part takes 7.2 s on one thread; `ErosionTextureBench`, results in `results/`). The
 *Resolution* setting in the scene loads 2K or 1K instead.
 
 ## Rebuilding the packed textures
@@ -52,3 +52,20 @@ To use a different scan for a layer, change its asset id in
 `assets/shaders/erosion_terrain.frag`. The layer order (grass, dirt, rock,
 sand, snow, gravel) is the same in the script, the packer, the loader and
 the shader.
+
+## Measuring the loading
+
+`load_bench.cpp` times the CPU part of the loading (decode, mip-map,
+compress; no window needed) for 4K/2K/1K and 1-12 threads, interleaved,
+1-thread runs pinned to CPU 0:
+
+```powershell
+cmake --build build --target ErosionTextureBench
+build/test-app/ErosionTextureBench.exe assets/textures/erosion --csv tools/erosion_textures/results/load_bench.csv
+```
+
+`results/load_bench.csv` (i7-1355U, charger, "Best performance", 5 rounds):
+4K takes 7.2 s on one thread, 3.9 s on 2, 2.3 s on 8 and 1.8 s on 12
+(4.0x). 2K and 1K are not much faster (1.1 s and 0.9 s on 12 threads),
+because the 4K JPEGs are always decoded in full (~2.1 thread-s); a smaller
+size saves compression and video memory.

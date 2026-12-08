@@ -222,11 +222,11 @@ to the rock on the slopes, sand in the basins).*
   blends neighbouring offsets (I. Quilez, *Texture repetition*). Rock uses a
   triplanar projection (cliffs would stretch from above) with the normals
   blended as in B. Golus, *Normal mapping for a triplanar shader*.
-- **Memory.** `ErosionTextureSet` decodes the JPEGs on up to 8 threads,
+- **Memory.** `ErosionTextureSet` decodes the JPEGs on up to 12 threads (one per job),
   builds the mip chains and block-compresses them (stb_dxt; BC1 for colour,
   BC5 for normal and height/roughness), then uploads three texture arrays
   with 16x anisotropic filtering: 320 MB of video memory at 4K instead of
-  ~1.3 GB uncompressed, ~2.3 s at start-up on an i7-1355U. Without S3TC
+  ~1 GB uncompressed (RGBA8 + RG8 + RG8), 1.7-2.2 s at start-up on an i7-1355U (7.2 s on one thread). Without S3TC
   support the colour stays uncompressed. *Resolution* 2K / 1K loads a
   quarter / a sixteenth of that.
 - **Cost.** Intel UHD (i7-1355U), 1920x1080 window, simulation paused, the
