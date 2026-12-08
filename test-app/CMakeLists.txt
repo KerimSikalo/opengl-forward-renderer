@@ -33,6 +33,8 @@ add_executable(${PROJECT_NAME}
         src/ErosionTextures.cpp
         src/ErosionTextureData.h
         src/ErosionTextureData.cpp
+        src/ErosionObserver.h
+        src/ErosionObserver.cpp
 )
 
 # ── PRS-Project erosion simulation (prebuilt DLL, C API) ─────────────────────

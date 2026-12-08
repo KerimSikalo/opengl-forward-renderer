@@ -78,6 +78,11 @@ private:
     void ApplyMaterialUniforms() const;
     void CreateNoiseTextures();
     void BindNoiseTextures() const;
+    void CreateObserver();
+    void UpdateObserver(float deltaTime, IInputProvider& input);
+    void SetObserverView(bool on);
+    /// Moves the figure to a world point on the ground (clamped to the domain).
+    void PlaceObserver(glm::vec3 point);
 
     // ── Terrain generation (initial state) ───────────────────────────────────
     TerrainGenerationSettings     m_genSettings;
@@ -174,6 +179,34 @@ private:
     // ── Camera ───────────────────────────────────────────────────────────────
     glm::vec3 m_playerPos{0.0f, 0.0f, 0.0f};
     glm::vec3 m_moveDirXZ{0.0f, 0.0f, 0.0f};
+
+    // ── Observer ("Street View") ─────────────────────────────────────────────
+    // A figure stands on the terrain (ErosionObserver.h); "Look around" puts
+    // the camera at its eyes, where the mouse only turns the view. Its height
+    // follows the terrain as the simulation erodes or buries the ground.
+    std::shared_ptr<ShaderProgram> m_observerShader;   ///< terrain.vert + erosion_observer.frag
+    std::unique_ptr<MeshBuffer>    m_observerBuffer;
+    std::unique_ptr<MeshBuffer>    m_markerBuffer;    ///< Diamond above the figure
+    size_t    m_observerIndex      = 0;
+    size_t    m_markerIndex        = 0;
+    bool      m_showMarker         = true;        ///< Same size on screen at any distance
+    bool      m_observerAdded      = false;
+    glm::vec2 m_observerXZ         {0.0f, 0.0f};  ///< World position on the ground
+    float     m_observerFacing     = -90.0f;      ///< Yaw [deg], same convention as the camera
+    bool      m_observerView       = false;       ///< Camera at the observer's eyes
+    bool      m_observerPicking    = false;       ///< Next left click on the terrain places it
+    bool      m_observerViewOnPlace = true;       ///< Placing also enters the view
+    bool      m_observerWalk       = true;        ///< WASD walks in the view
+    float     m_observerWalkSpeed  = 5.0f;        ///< [world units / s], Shift = x3
+    float     m_observerEyeHeight  = 1.7f;        ///< Eye height above the ground
+    float     m_observerScale      = 3.0f;        ///< Figure size (scale 1 = 1.78 units)
+    float     m_observerEyeY       = 0.0f;        ///< Smoothed camera height in the view
+    bool      m_observerSnapEye    = true;        ///< Next frame jumps to the eye height
+    float     m_observerGround     = 0.0f;        ///< Last ground height under the figure
+    float     m_observerWater      = 0.0f;        ///< Last water depth there
+    // Free-fly camera saved on entering the view, restored on leaving it.
+    glm::vec3 m_flyPos{0.0f};
+    float     m_flyYaw = 0.0f, m_flyPitch = 0.0f, m_flyFov = 60.0f;
 
     // ── Stats (last frame) ───────────────────────────────────────────────────
     double m_simMsPerStep = 0.0;

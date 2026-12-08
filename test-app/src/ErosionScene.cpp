@@ -1,4 +1,5 @@
 #include "ErosionScene.h"
+#include "ErosionObserver.h"
 
 #include "assets/AssetImporter.h"
 #include "core/Camera.h"
@@ -11,9 +12,11 @@
 #include "terrain/TerrainMeshBuilder.h"
 #include "ui/UITheme.h"
 
+#include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -302,6 +305,16 @@ bool ErosionScene::Setup()
         spdlog::error("[ErosionScene] Failed to load shaders");
         return false;
     }
+    // The observer figure is lit like the terrain (needs erosion_common.glsl).
+    if (m_hasRockShader)
+    {
+        m_observerShader = AssetImporter::LoadShader("assets/shaders/terrain.vert", "assets/shaders/erosion_observer.frag");
+        if (!m_observerShader || !m_observerShader->IsValid())
+        {
+            spdlog::warn("[ErosionScene] erosion_observer.frag failed to load - the observer figure is hidden");
+            m_observerShader.reset();
+        }
+    }
     CreateNoiseTextures();
     if (m_hasRockShader && !m_groundTextures.Load("assets/textures/erosion", m_groundTexSize))
     {
@@ -366,6 +379,7 @@ bool ErosionScene::Setup()
     m_river.baseHeight = 0.14f * m_genSettings.heightScale;
 
     ResetSimulation();
+    CreateObserver();
     spdlog::info("[ErosionScene] Setup complete");
     return true;
 }
@@ -764,6 +778,13 @@ void ErosionScene::ApplyMaterialUniforms() const
     m_waterShader->SetUniform("u_Turbidity",      m_turbidity);
     m_waterShader->SetUniform("u_FogDensity",     m_fogDensity);
     m_waterShader->SetUniform("u_FogColor",       m_fogColor);
+
+    if (m_observerShader)
+    {
+        m_observerShader->Bind();
+        m_observerShader->SetUniform("u_FogDensity", m_fogDensity);
+        m_observerShader->SetUniform("u_FogColor",   m_fogColor);
+    }
     ShaderProgram::Unbind();
 }
 
@@ -796,6 +817,214 @@ void ErosionScene::OnUpdate(float deltaTime, IInputProvider& input)
     m_meshMs = MsSince(t1);
 
     GetObject(m_waterIndex).flags.visible = m_showWater;
+    // After the simulation step, so the observer stands on this frame's ground.
+    UpdateObserver(deltaTime, input);
+}
+
+// ── Observer ─────────────────────────────────────────────────────────────────
+
+void ErosionScene::CreateObserver()
+{
+    std::vector<TerrainVertex> vertices;
+    std::vector<uint32_t>      indices;
+    erosion_observer::BuildFigure(vertices, indices);
+    m_observerBuffer = std::make_unique<MeshBuffer>(
+        vertices.data(),
+        static_cast<GLsizeiptr>(vertices.size() * sizeof(TerrainVertex)),
+        static_cast<GLsizei>(vertices.size()),
+        indices.data(),
+        static_cast<GLsizei>(indices.size()),
+        TerrainVertexLayout(),
+        GL_STATIC_DRAW);
+
+    RenderItem figure;
+    figure.mesh                = m_observerBuffer.get();
+    figure.shader              = m_observerShader.get();
+    figure.flags.castShadow    = true;
+    figure.flags.receiveShadow = true;
+    figure.flags.visible       = m_observerShader != nullptr;
+    m_observerIndex = AddObject(figure);
+
+    erosion_observer::BuildMarker(vertices, indices);
+    m_markerBuffer = std::make_unique<MeshBuffer>(
+        vertices.data(),
+        static_cast<GLsizeiptr>(vertices.size() * sizeof(TerrainVertex)),
+        static_cast<GLsizei>(vertices.size()),
+        indices.data(),
+        static_cast<GLsizei>(indices.size()),
+        TerrainVertexLayout(),
+        GL_STATIC_DRAW);
+    RenderItem marker;
+    marker.mesh                = m_markerBuffer.get();
+    marker.shader              = m_observerShader.get();
+    marker.flags.castShadow    = false;
+    marker.flags.receiveShadow = false;
+    marker.flags.visible       = false;
+    m_markerIndex   = AddObject(marker);
+    m_observerAdded = true;
+}
+
+void ErosionScene::PlaceObserver(glm::vec3 point)
+{
+    const float hx = 0.5f * m_genSettings.worldWidth - 1.0f;
+    const float hz = 0.5f * m_genSettings.worldHeight - 1.0f;
+    m_observerXZ      = {std::clamp(point.x, -hx, hx), std::clamp(point.z, -hz, hz)};
+    m_observerSnapEye = true;
+}
+
+void ErosionScene::SetObserverView(bool on)
+{
+    if (on == m_observerView)
+        return;
+    Camera& cam = GetCamera();
+    if (on)
+    {
+        m_flyPos   = cam.GetPosition();
+        m_flyYaw   = cam.GetYaw();
+        m_flyPitch = cam.GetPitch();
+        m_flyFov   = cam.GetFOV();
+        cam.SetMode(CameraMode::FreeFly);
+        cam.SetOrientation(m_observerFacing, 0.0f);
+        m_observerSnapEye = true;
+    }
+    else
+    {
+        cam.SetPosition(m_flyPos);
+        cam.SetOrientation(m_flyYaw, m_flyPitch);
+        cam.SetFOV(m_flyFov);
+    }
+    m_observerView = on;
+}
+
+void ErosionScene::UpdateObserver(float deltaTime, IInputProvider& input)
+{
+    Camera&       cam = GetCamera();
+    const ImGuiIO& io = ImGui::GetIO();
+    const int      W  = prs_erosion_width(m_sim.get());
+    const int      H  = prs_erosion_height(m_sim.get());
+    const erosion_observer::Grid ground{prs_erosion_terrain(m_sim.get()), W, H,
+                                        m_genSettings.worldWidth, m_genSettings.worldHeight};
+    const erosion_observer::Grid water{prs_erosion_water(m_sim.get()), W, H,
+                                       m_genSettings.worldWidth, m_genSettings.worldHeight};
+
+    // Keys (InputManager ignores them while an ImGui text field has focus).
+    if (input.IsKeyPressed(GLFW_KEY_P))
+        m_observerPicking = !m_observerPicking;
+    if (input.IsKeyPressed(GLFW_KEY_V))
+        SetObserverView(!m_observerView);
+
+    // Placing: the next left click on the terrain (InputManager drops clicks
+    // on the UI). With the mouse captured (TAB) the ray goes through the
+    // screen centre instead of the cursor.
+    if (m_observerPicking && input.IsMouseButtonPressed(GLFW_MOUSE_BUTTON_LEFT))
+    {
+        glm::vec2 ndc(0.0f);
+        if (!input.IsMouseCaptured() && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+            ndc = {2.0f * io.MousePos.x / io.DisplaySize.x - 1.0f, 1.0f - 2.0f * io.MousePos.y / io.DisplaySize.y};
+        glm::vec3 origin, dir, hit;
+        erosion_observer::ScreenRay(glm::inverse(cam.GetViewProjection()), ndc, origin, dir);
+        if (erosion_observer::RayHitTerrain(ground, origin, dir, 4000.0f, hit))
+        {
+            // From the free-fly camera the figure faces away from it, so the
+            // view starts looking the same way the camera did.
+            if (!m_observerView)
+            {
+                const glm::vec2 away(hit.x - origin.x, hit.z - origin.z);
+                if (glm::length(away) > 1e-3f)
+                    m_observerFacing = glm::degrees(std::atan2(away.y, away.x));
+            }
+            PlaceObserver(hit);
+            m_observerPicking = false;
+            if (m_observerViewOnPlace)
+                SetObserverView(true);
+        }
+    }
+
+    if (m_observerView)
+    {
+        // The standard controller still runs (mouse look with TAB or the right
+        // button, wheel zoom); only the position is taken over here.
+        if (cam.GetMode() != CameraMode::FreeFly)
+            cam.SetMode(CameraMode::FreeFly);
+
+        // Street-View drag: the left button grabs the picture, so the view
+        // turns the opposite way, by the angle the cursor moved over.
+        if (!m_observerPicking && !input.IsMouseCaptured() && !io.WantCaptureMouse && io.MouseDown[0] &&
+            io.DisplaySize.y > 0.0f)
+        {
+            const float degPerPixel = cam.GetFOV() / io.DisplaySize.y;
+            cam.Rotate(-io.MouseDelta.x * degPerPixel, io.MouseDelta.y * degPerPixel);
+        }
+        // Arrow keys turn as well.
+        const float turn = 70.0f * deltaTime;
+        float dYaw = 0.0f, dPitch = 0.0f;
+        if (input.IsKeyDown(GLFW_KEY_LEFT))  dYaw   -= turn;
+        if (input.IsKeyDown(GLFW_KEY_RIGHT)) dYaw   += turn;
+        if (input.IsKeyDown(GLFW_KEY_UP))    dPitch += turn;
+        if (input.IsKeyDown(GLFW_KEY_DOWN))  dPitch -= turn;
+        if (dYaw != 0.0f || dPitch != 0.0f)
+            cam.Rotate(dYaw, dPitch);
+
+        if (m_observerWalk)
+        {
+            const glm::vec3 f = cam.GetForward();
+            glm::vec2 fwd(f.x, f.z);
+            fwd = glm::length(fwd) > 1e-4f ? glm::normalize(fwd) : glm::vec2(0.0f, -1.0f);
+            const glm::vec2 right(-fwd.y, fwd.x);
+            glm::vec2 move(0.0f);
+            if (input.IsKeyDown(GLFW_KEY_W)) move += fwd;
+            if (input.IsKeyDown(GLFW_KEY_S)) move -= fwd;
+            if (input.IsKeyDown(GLFW_KEY_D)) move += right;
+            if (input.IsKeyDown(GLFW_KEY_A)) move -= right;
+            if (glm::length(move) > 0.0f)
+            {
+                const bool  sprint = input.IsKeyDown(GLFW_KEY_LEFT_SHIFT) || input.IsKeyDown(GLFW_KEY_RIGHT_SHIFT);
+                const float speed  = m_observerWalkSpeed * (sprint ? 3.0f : 1.0f);
+                const glm::vec2 p  = m_observerXZ + glm::normalize(move) * speed * deltaTime;
+                const float hx = 0.5f * m_genSettings.worldWidth - 1.0f;
+                const float hz = 0.5f * m_genSettings.worldHeight - 1.0f;
+                m_observerXZ = {std::clamp(p.x, -hx, hx), std::clamp(p.y, -hz, hz)};
+            }
+        }
+        m_observerFacing = cam.GetYaw();
+    }
+
+    m_observerGround = ground.Sample(m_observerXZ.x, m_observerXZ.y);
+    m_observerWater  = water.Sample(m_observerXZ.x, m_observerXZ.y);
+
+    if (m_observerView)
+    {
+        // Eyes above the ground; in deep water they stay just above the surface.
+        float eye = m_observerGround + m_observerEyeHeight;
+        if (m_observerWater > m_minWaterDepth)
+            eye = std::max(eye, m_observerGround + m_observerWater + 0.3f);
+        // Smoothed, so the grid steps and the moving water do not shake the view.
+        m_observerEyeY    = m_observerSnapEye ? eye : glm::mix(m_observerEyeY, eye, 1.0f - std::exp(-12.0f * deltaTime));
+        m_observerSnapEye = false;
+        cam.SetPosition({m_observerXZ.x, m_observerEyeY, m_observerXZ.y});
+    }
+
+    if (m_observerAdded)
+    {
+        RenderItem& figure   = GetObject(m_observerIndex);
+        figure.flags.visible = m_observerShader && !m_observerView;
+        // Sunk a little, so on a slope the lower foot does not float.
+        figure.transform.SetTranslation({m_observerXZ.x, m_observerGround - 0.05f * m_observerScale, m_observerXZ.y});
+        // The figure faces +Z; yaw y looks along (cos y, 0, sin y).
+        figure.transform.SetRotation(glm::angleAxis(glm::radians(90.0f - m_observerFacing), glm::vec3(0.0f, 1.0f, 0.0f)));
+        figure.transform.SetScale(glm::vec3(m_observerScale));
+
+        // Map marker: a slowly turning diamond above the head, scaled with the
+        // distance so it stays the same size on screen.
+        const glm::vec3 head(m_observerXZ.x, m_observerGround + erosion_observer::kFigureHeight * m_observerScale,
+                             m_observerXZ.y);
+        const float size     = std::max(1.0f, 0.03f * glm::length(cam.GetPosition() - head));
+        RenderItem& marker   = GetObject(m_markerIndex);
+        marker.flags.visible = m_observerShader && m_showMarker && !m_observerView;
+        marker.transform.SetTranslation(head + glm::vec3(0.0f, 0.9f * size, 0.0f));
+        marker.transform.SetRotation(glm::angleAxis(glm::radians(60.0f * m_time), glm::vec3(0.0f, 1.0f, 0.0f)));
+        marker.transform.SetScale(glm::vec3(size));
+    }
 }
 
 void ErosionScene::OnTerrainTabUI()
@@ -843,6 +1072,53 @@ void ErosionScene::OnTerrainTabUI()
         }
         if (ImGui::InputInt("Seed##sim", &m_seed))
             ResetSimulation();
+        ImGui::Spacing();
+    }
+
+    // ── Observer (Street View) ───────────────────────────────────────────────
+    if (SectionHeader("Observer"))
+    {
+        if (m_observerPicking)
+            ImGui::PushStyleColor(ImGuiCol_Button, Pal::Accent);
+        if (ImGui::Button(m_observerPicking ? "Click the terrain...##obs" : "Place (P)##obs", ImVec2(150, 0)))
+            m_observerPicking = !m_observerPicking;
+        if (m_observerPicking)
+            ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Then left-click a spot on the terrain (TAB frees the mouse).\n"
+                              "With the mouse captured, the spot in the screen centre is used.\n"
+                              "In the view, placing again moves the observer there.");
+        ImGui::SameLine();
+        if (ImGui::Button(m_observerView ? "Leave view (V)##obs" : "Look around (V)##obs", ImVec2(-1, 0)))
+            SetObserverView(!m_observerView);
+
+        ImGui::Checkbox("Look around after placing##obs", &m_observerViewOnPlace);
+        float xz[2] = {m_observerXZ.x, m_observerXZ.y};
+        const float hx = 0.5f * m_genSettings.worldWidth - 1.0f;
+        if (ImGui::SliderFloat2("Position X, Z##obs", xz, -hx, hx, "%.0f"))
+            PlaceObserver({xz[0], 0.0f, xz[1]});
+        ImGui::SliderFloat("Eye height##obs", &m_observerEyeHeight, 0.5f, 30.0f, "%.1f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Above the ground in world units (the domain is %.0f across).\n"
+                              "1.7 = a person; higher = a lookout tower.",
+                              m_genSettings.worldWidth);
+        ImGui::SliderFloat("Figure size##obs", &m_observerScale, 1.0f, 10.0f, "%.1fx");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Only the figure seen from the free camera; 1 = person size (%.2f units).",
+                              erosion_observer::kFigureHeight);
+        ImGui::Checkbox("Map marker##obs", &m_showMarker);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Yellow diamond above the figure, the same size on screen at any distance.");
+        ImGui::Checkbox("Walk (WASD)##obs", &m_observerWalk);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1);
+        ImGui::SliderFloat("##obswalk", &m_observerWalkSpeed, 1.0f, 30.0f, "%.0f u/s");
+
+        ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
+        ImGui::Text("Ground %.2f, water %.2f", m_observerGround, m_observerWater);
+        ImGui::TextWrapped("In the view: drag with the left button, hold the right button or press TAB "
+                           "to look around; arrow keys turn, the mouse wheel zooms.");
+        ImGui::PopStyleColor();
         ImGui::Spacing();
     }
 
