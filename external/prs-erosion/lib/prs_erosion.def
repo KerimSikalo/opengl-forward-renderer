@@ -7,24 +7,26 @@ EXPORTS
     prs_erosion_create @6
     prs_erosion_default_params @7
     prs_erosion_default_river_settings @8
-    prs_erosion_destroy @9
-    prs_erosion_get_params @10
-    prs_erosion_get_stats @11
-    prs_erosion_get_threads @12
-    prs_erosion_height @13
-    prs_erosion_last_error @14
-    prs_erosion_max_threads @15
-    prs_erosion_reset @16
-    prs_erosion_sediment @17
-    prs_erosion_set_bedrock @18
-    prs_erosion_set_params @19
-    prs_erosion_set_soil_depth @20
-    prs_erosion_set_threads @21
-    prs_erosion_set_uniform_soil @22
-    prs_erosion_setup_river @23
-    prs_erosion_step @24
-    prs_erosion_terrain @25
-    prs_erosion_velocity_x @26
-    prs_erosion_velocity_y @27
-    prs_erosion_water @28
-    prs_erosion_width @29
+    prs_erosion_default_terrain_settings @9
+    prs_erosion_destroy @10
+    prs_erosion_generate_terrain @11
+    prs_erosion_get_params @12
+    prs_erosion_get_stats @13
+    prs_erosion_get_threads @14
+    prs_erosion_height @15
+    prs_erosion_last_error @16
+    prs_erosion_max_threads @17
+    prs_erosion_reset @18
+    prs_erosion_sediment @19
+    prs_erosion_set_bedrock @20
+    prs_erosion_set_params @21
+    prs_erosion_set_soil_depth @22
+    prs_erosion_set_threads @23
+    prs_erosion_set_uniform_soil @24
+    prs_erosion_setup_river @25
+    prs_erosion_step @26
+    prs_erosion_terrain @27
+    prs_erosion_velocity_x @28
+    prs_erosion_velocity_y @29
+    prs_erosion_water @30
+    prs_erosion_width @31

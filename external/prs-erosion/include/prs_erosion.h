@@ -49,8 +49,10 @@ extern "C" {
 /* 3: PrsErosionParams dobio prigušenje talasa (fluxDamping), ograničenje
  *    brzine (maxFroude) i termalnu eroziju
  *    (thermalEnabled, talusAngleDeg, thermalRate); stari programi moraju se
- *    ponovo prevesti s novim headerom. */
-#define PRS_EROSION_API_VERSION 3
+ *    ponovo prevesti s novim headerom.
+ * 4: generator terena po oblicima reljefa (PrsTerrainSettings,
+ *    prs_erosion_generate_terrain); ostatak API-ja nepromijenjen. */
+#define PRS_EROSION_API_VERSION 4
 
 /* Vrijednost u polju stijene koja znači "u ovoj ćeliji nema stijene"
  * (najmanji konačan float, -FLT_MAX). */
@@ -117,6 +119,23 @@ typedef struct PrsRiverSettings {
     float sourceRate; /* jačina izvora: visina vode u sekundi po ćeliji izvora */
     float baseHeight; /* visina dna bazena (najniža tačka terena) */
 } PrsRiverSettings;
+
+/* Slajderi generatora terena (prs_erosion_generate_terrain, od verzije 4).
+ * Prvo popuniti s prs_erosion_default_terrain_settings(). Sve "količine" su
+ * u [0, 1] (izvan opsega se ograniče), 0 isključuje sloj. Visina nije
+ * normalizovana po mapi, pa svaki slajder ima isto značenje na svakom seedu:
+ * ravnica ostaje niska i ravna, planine visoke. */
+typedef struct PrsTerrainSettings {
+    unsigned int seed;
+    float featureSize; /* veličina oblika: 0 = mnogo sitnih brda, 1 = nekoliko velikih */
+    float mountains;   /* planine: udio mape pod grebenima i njihova visina */
+    float plains;      /* ravnice: udio mape koji je nizak i ravan */
+    float valleys;     /* doline: mreža vijugavih dolina (korita za rijeke) */
+    float karst;       /* kraške uvale: zatvorena udubljenja (napune se vodom) */
+    float roughness;   /* hrapavost: koliko sitnih detalja */
+    float warp;        /* krivudavost: izvijenost grebena i dolina */
+    float heightScale; /* najveća visina terena (izlaz je u [0, heightScale]) */
+} PrsTerrainSettings;
 
 /* Statistika za prikaz u UI-ju. */
 typedef struct PrsErosionStats {
@@ -200,6 +219,23 @@ PRS_EROSION_API void prs_erosion_default_river_settings(PrsRiverSettings* out);
  * settings == NULL = zadane postavke. Novi teren se čita preko
  * prs_erosion_terrain. Vraća 1 ako uspije. */
 PRS_EROSION_API int prs_erosion_setup_river(PrsErosion* sim, const PrsRiverSettings* settings);
+
+/* ── Generator terena (od verzije 4) ───────────────────────────────────── */
+
+PRS_EROSION_API void prs_erosion_default_terrain_settings(PrsTerrainSettings* out);
+
+/* Popunjava out[y * width + x] (width * height float-ova) visinama terena po
+ * slajderima iz settings (NULL = zadane postavke). Ne treba handle: rezultat
+ * se daje u prs_erosion_create / prs_erosion_reset kao teren.
+ *   threads == 1: jedna nit;  > 1: OpenMP s toliko niti;  <= 0: sve niti.
+ * Uvijek SIMD (AVX2, ili SSE2 na procesoru bez AVX2). Rezultat je
+ * bit-identičan za svaki broj niti; ćelije su nezavisne, pa se generisanje
+ * dobro ubrzava s nitima (512² za nekoliko ms: može se zvati dok se vuče
+ * slajder). Isti seed daje isti oblik na svakoj veličini mreže.
+ * Vraća 1 ako uspije (0 za NULL out ili width/height < 1). */
+PRS_EROSION_API int prs_erosion_generate_terrain(const PrsTerrainSettings* settings,
+                                                 int width, int height, int threads,
+                                                 float* out);
 
 /* ── Simulacija ─────────────────────────────────────────────────────────── */
 
