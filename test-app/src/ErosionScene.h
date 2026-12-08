@@ -6,6 +6,7 @@
 #include "core/Primitives.h"
 
 #include "prs_erosion.h"
+#include "ErosionTextures.h"
 
 #include <glad/glad.h>
 
@@ -37,8 +38,9 @@ class ShaderProgram;
 ///
 /// Shading (assets/shaders/erosion_*.frag, built on the stock terrain.frag):
 /// the terrain colour comes from the simulation state (eroded subsoil,
-/// deposited silt/sand, stones over thin soil, procedural rock on exposed
-/// bedrock, darker wet ground), and the water is lit with flow-following
+/// deposited silt/sand, stones over thin soil, rock on exposed bedrock,
+/// darker wet ground), drawn with six 4K CC0 photo textures
+/// (ErosionTextures.h) or a procedural palette, and the water is lit with flow-following
 /// ripples, sky reflection, depth colour, sediment turbidity and foam. The
 /// per-vertex simulation data is packed into TerrainVertex fields the stock
 /// shader only uses for debug views (see UpdateTerrainVertices).
@@ -134,6 +136,9 @@ private:
     static constexpr int              kCellTexUnit  = 13;
     GLuint                            m_noiseTex = 0;
     GLuint                            m_cellTex  = 0;
+    /// Photo textures (ErosionTextures.h): three texture arrays on units 14-16.
+    static constexpr int              kGroundTexUnit = 14;
+    ErosionTextureSet                 m_groundTextures;
     size_t                            m_terrainIndex = 0;
     size_t                            m_waterIndex   = 0;
     bool                              m_objectsAdded = false;
@@ -147,6 +152,14 @@ private:
     float m_deepWaterDepth = 3.0f;  ///< Depth at which the water colour is darkest
     float m_turbidity      = 3.0f;  ///< How quickly suspended sediment makes the water muddy
     float m_time           = 0.0f;  ///< Animation time for the water ripples [s]
+
+    // ── Ground textures ──────────────────────────────────────────────────────
+    bool  m_useGroundTextures = true;  ///< Photo textures; off = procedural palette
+    int   m_groundTexSize     = 4096;  ///< Loaded resolution (4096 / 2048 / 1024)
+    float m_groundTexScale    = 1.0f;  ///< Multiplies every layer's tile size
+    float m_groundNormal      = 1.0f;  ///< Normal map strength
+    float m_groundHeightBlend = 1.0f;  ///< 0 = plain weights, 1 = blend by height maps
+    float m_groundColorMatch  = 1.0f;  ///< 1 = scans recoloured to the palette, 0 = own colours
 
     // ── Per-cell shading data ────────────────────────────────────────────────
     std::vector<float> m_initialTerrain; ///< b at reset, for the eroded/deposited colouring

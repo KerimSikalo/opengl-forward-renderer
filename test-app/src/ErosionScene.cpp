@@ -303,6 +303,11 @@ bool ErosionScene::Setup()
         return false;
     }
     CreateNoiseTextures();
+    if (m_hasRockShader && !m_groundTextures.Load("assets/textures/erosion", m_groundTexSize))
+    {
+        spdlog::warn("[ErosionScene] Ground textures not loaded - using the procedural palette");
+        m_useGroundTextures = false;
+    }
     m_terrainMaterial = std::make_shared<Material>(m_terrainShader);
     m_terrainInstance = std::make_unique<MaterialInstance>(m_terrainMaterial);
 
@@ -730,10 +735,26 @@ void ErosionScene::ApplyMaterialUniforms() const
         m_terrainShader->SetUniform("u_ErosionTint",      m_showErosionTint ? 1.0f : 0.0f);
         m_terrainShader->SetUniform("u_NoiseTex",         kNoiseTexUnit);
         m_terrainShader->SetUniform("u_CellTex",          kCellTexUnit);
+        const bool textured = m_useGroundTextures && m_groundTextures.IsLoaded();
+        m_terrainShader->SetUniform("u_UseTextures",       textured);
+        m_terrainShader->SetUniform("u_TexAlbedo",         kGroundTexUnit);
+        m_terrainShader->SetUniform("u_TexNormal",         kGroundTexUnit + 1);
+        m_terrainShader->SetUniform("u_TexMaterial",       kGroundTexUnit + 2);
+        m_terrainShader->SetUniform("u_TexScale",          m_groundTexScale);
+        m_terrainShader->SetUniform("u_TexNormalStrength", m_groundNormal);
+        m_terrainShader->SetUniform("u_TexHeightBlend",    m_groundHeightBlend);
+        m_terrainShader->SetUniform("u_TexColorMatch",     m_groundColorMatch);
+        for (int i = 0; i < ErosionTextureSet::kLayerCount; ++i)
+        {
+            const auto& m = m_groundTextures.MeanAlbedo(i);
+            m_terrainShader->SetUniform("u_TexMean[" + std::to_string(i) + "]", glm::vec3(m[0], m[1], m[2]));
+        }
     }
 
     // Rebound every frame: other scenes may have used these units.
     BindNoiseTextures();
+    if (m_groundTextures.IsLoaded())
+        m_groundTextures.Bind(kGroundTexUnit);
 
     m_waterShader->Bind();
     m_waterShader->SetUniform("u_NoiseTex",       kNoiseTexUnit);
@@ -1023,6 +1044,59 @@ void ErosionScene::OnTerrainTabUI()
             if (ImGui::IsItemDeactivatedAfterEdit())
                 ResetSimulation();
         }
+        ImGui::Spacing();
+    }
+
+    // ── Ground textures ──────────────────────────────────────────────────────
+    if (m_hasRockShader && SectionHeader("Ground textures"))
+    {
+        ImGui::BeginDisabled(!m_groundTextures.IsLoaded());
+        ImGui::Checkbox("Photo textures##t", &m_useGroundTextures);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("CC0 ground scans (Poly Haven): grass, dirt, rock, sand, snow, gravel,\n"
+                              "placed by the simulation (eroded ground = dirt, deposits = sand,\n"
+                              "thin soil = gravel, bedrock and cliffs = rock).\n"
+                              "Off: the procedural palette.");
+        static const int   kSizes[]     = {4096, 2048, 1024};
+        static const char* kSizeNames[] = {"4K (4096)", "2K (2048)", "1K (1024)"};
+        int sizeIdx = m_groundTexSize >= 4096 ? 0 : (m_groundTexSize >= 2048 ? 1 : 2);
+        if (ImGui::Combo("Resolution##t", &sizeIdx, kSizeNames, IM_ARRAYSIZE(kSizeNames)) &&
+            kSizes[sizeIdx] != m_groundTexSize)
+        {
+            m_groundTexSize = kSizes[sizeIdx];
+            if (!m_groundTextures.Load("assets/textures/erosion", m_groundTexSize))
+                m_useGroundTextures = false;
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Lower resolutions use less video memory (for weaker GPUs).");
+        ImGui::BeginDisabled(!m_useGroundTextures || !m_groundTextures.IsLoaded());
+        ImGui::SliderFloat("Tile scale##t",   &m_groundTexScale,    0.25f, 4.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Size of one texture repeat (1 = grass 40, dirt 7, rock 6, sand 20,\n"
+                              "snow 10, gravel 6 world units).");
+        ImGui::SliderFloat("Palette colour##t", &m_groundColorMatch, 0.0f, 1.0f, "%.2f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("1 = each scan is recoloured to the simulation palette (lush/dry grass,\n"
+                              "topsoil/subsoil, silt/sand); the photo only gives the detail.\n"
+                              "0 = the scans' own colours.");
+        ImGui::SliderFloat("Normal strength##t", &m_groundNormal, 0.0f, 2.0f, "%.2f");
+        ImGui::SliderFloat("Height blend##t",    &m_groundHeightBlend, 0.0f, 2.0f, "%.2f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Where two layers meet, the higher texels of each win\n"
+                              "(sand between stones, grass tufts over dirt). 0 = plain cross-fade.");
+        ImGui::EndDisabled();
+        ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextMid);
+        if (m_groundTextures.IsLoaded())
+        {
+            Row("Loaded",       "%d x %d, %s", m_groundTextures.Size(), m_groundTextures.Size(),
+                m_groundTextures.Compressed() ? "BC1/BC5" : "RGBA8/BC5");
+            Row("Video memory", "%.0f MB", m_groundTextures.GpuMB());
+            Row("Load time",    "%.0f ms", m_groundTextures.LoadMs());
+        }
+        else
+            Row("Not loaded", "%s", m_groundTextures.Error().c_str());
+        ImGui::PopStyleColor();
         ImGui::Spacing();
     }
 

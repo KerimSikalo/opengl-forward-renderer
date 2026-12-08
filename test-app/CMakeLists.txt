@@ -29,6 +29,8 @@ add_executable(${PROJECT_NAME}
         src/TerrainScene.cpp
         src/ErosionScene.h
         src/ErosionScene.cpp
+        src/ErosionTextures.h
+        src/ErosionTextures.cpp
 )
 
 # ── PRS-Project erosion simulation (prebuilt DLL, C API) ─────────────────────
@@ -71,3 +73,14 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
         COMMENT "Copying assets to test app output directory"
 )
+
+# Offline tool that packs the Poly Haven source maps into assets/textures/erosion
+# (see tools/erosion_textures/README.md). Not part of the default build:
+#   cmake --build build --target ErosionTexturePack
+add_executable(ErosionTexturePack EXCLUDE_FROM_ALL
+        ${CMAKE_SOURCE_DIR}/tools/erosion_textures/pack_textures.cpp)
+if(TARGET stb)
+    target_link_libraries(ErosionTexturePack PRIVATE stb)
+else()
+    target_include_directories(ErosionTexturePack PRIVATE ${stb_SOURCE_DIR})
+endif()

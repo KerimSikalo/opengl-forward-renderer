@@ -214,6 +214,277 @@ Surface SoilSurface(vec3 P, vec3 Ng, float h01, float slope, float dh)
     return s;
 }
 
+// ─── Photo textures ──────────────────────────────────────────────────────────
+//
+// Six CC0 ground scans (ErosionTextures.cpp, tools/erosion_textures), one
+// layer each in three texture arrays:
+//   u_TexAlbedo    rgb = colour
+//   u_TexNormal    rg  = tangent-space normal x, y (OpenGL convention)
+//   u_TexMaterial  r   = height (for the height blend), g = roughness
+// The same simulation-driven weights as the procedural path decide where
+// each layer shows; the textures replace the palette colours and noise.
+
+uniform sampler2DArray u_TexAlbedo;
+uniform sampler2DArray u_TexNormal;
+uniform sampler2DArray u_TexMaterial;
+uniform bool  u_UseTextures      = false;
+uniform float u_TexScale         = 1.0; // multiplies every layer's tile size
+uniform float u_TexNormalStrength = 1.0;
+uniform float u_TexHeightBlend   = 1.0; // 0 = plain weights, 1 = layers mix by their height maps
+// Average colour of each scan (linear, from the 1x1 mip level). The scans are
+// rescaled so that their average matches the palette colour the simulation
+// asks for (lush/dry grass, topsoil/subsoil, silt/sand ...): the photo gives
+// the detail, the palette the colour. 0 = raw scan colours.
+uniform vec3  u_TexMean[6];
+uniform float u_TexColorMatch    = 1.0;
+
+const int L_GRASS = 0, L_DIRT = 1, L_ROCK = 2, L_SAND = 3, L_SNOW = 4, L_GRAVEL = 5;
+const int kLayers = 6;
+// World units per texture repeat. The grass and sand scans are aerial (90 m
+// and 15 m across), the others are close-ups of 1.3-3 m.
+const float kTileSize[6] = float[6](40.0, 7.0, 6.0, 20.0, 10.0, 6.0);
+
+struct TexSample
+{
+    vec3  albedo;
+    vec2  n;      // tangent-space normal x, y
+    float height;
+    float rough;
+};
+
+TexSample TexFetch(int layer, vec2 uv, vec2 dx, vec2 dy)
+{
+    vec3 c = vec3(uv, float(layer));
+    TexSample s;
+    s.albedo = textureGrad(u_TexAlbedo, c, dx, dy).rgb;
+    s.n      = (textureGrad(u_TexNormal, c, dx, dy).rg * 2.0 - 1.0) * u_TexNormalStrength;
+    vec2 m   = textureGrad(u_TexMaterial, c, dx, dy).rg;
+    s.height = m.r;
+    s.rough  = m.g;
+    return s;
+}
+
+TexSample TexLerp(TexSample a, TexSample b, float t)
+{
+    TexSample s;
+    s.albedo = mix(a.albedo, b.albedo, t);
+    s.n      = mix(a.n, b.n, t);
+    s.height = mix(a.height, b.height, t);
+    s.rough  = mix(a.rough, b.rough, t);
+    return s;
+}
+
+// Top-down sample that does not look tiled (I. Quilez, "texture repetition",
+// technique 3): a low-frequency noise picks one of 8 random offsets per area
+// and neighbouring offsets are blended, so the same tile never lines up in a
+// grid. Away from the transitions only one copy is fetched.
+TexSample TexTop(int layer, vec2 xz, vec2 dxz, vec2 dyz)
+{
+    float inv = 1.0 / (kTileSize[layer] * u_TexScale);
+    vec2  uv  = xz * inv;
+    vec2  dx  = dxz * inv, dy = dyz * inv;
+    float k   = ErNoise(uv * 0.45 + vec2(float(layer) * 13.7)) * 8.0;
+    float i   = floor(k);
+    float f   = fract(k);
+    vec2  offA = sin(vec2(3.0, 7.0) * i);
+    vec2  offB = sin(vec2(3.0, 7.0) * (i + 1.0));
+    if (f < 0.15) return TexFetch(layer, uv + offA, dx, dy);
+    if (f > 0.85) return TexFetch(layer, uv + offB, dx, dy);
+    TexSample a = TexFetch(layer, uv + offA, dx, dy);
+    TexSample b = TexFetch(layer, uv + offB, dx, dy);
+    float t = smoothstep(0.2, 0.8, f - 0.1 * dot(a.albedo - b.albedo, vec3(1.0)));
+    return TexLerp(a, b, t);
+}
+
+// Tangent-space normal of the top-down projection (u = +x, v = +z) to world
+// space, whiteout blend with the geometric normal (B. Golus, triplanar normals).
+vec3 TopNormal(vec2 n, vec3 Ng)
+{
+    float nz = sqrt(max(1.0 - dot(n, n), 0.0));
+    return normalize(vec3(n.x + Ng.x, nz * Ng.y, n.y + Ng.z));
+}
+
+// Rock layer, triplanar (cliffs are steep, a top-down projection would stretch).
+// Only the projections that matter are fetched (usually two).
+TexSample RockTriplanar(vec3 P, vec3 Ng, vec3 dPdx, vec3 dPdy, out vec3 N)
+{
+    vec3  w   = ErTriplanarWeights(Ng);
+    float inv = 1.0 / (kTileSize[L_ROCK] * u_TexScale);
+    vec3  sg  = vec3(Ng.x >= 0.0 ? 1.0 : -1.0, Ng.y >= 0.0 ? 1.0 : -1.0, Ng.z >= 0.0 ? 1.0 : -1.0);
+
+    TexSample acc = TexSample(vec3(0.0), vec2(0.0), 0.0, 0.0);
+    vec3  nsum = vec3(0.0);
+    float wsum = 0.0;
+    if (w.x > 0.05)
+    {
+        vec2 uv = vec2(P.z * sg.x, P.y) * inv;
+        TexSample s = TexFetch(L_ROCK, uv + vec2(0.37, 0.11), vec2(dPdx.z * sg.x, dPdx.y) * inv, vec2(dPdy.z * sg.x, dPdy.y) * inv);
+        vec3 t = vec3(s.n.x * sg.x, s.n.y, 0.0);
+        t = vec3(t.xy + Ng.zy, sqrt(max(1.0 - dot(s.n, s.n), 0.0)) * Ng.x);
+        nsum += t.zyx * w.x;
+        acc = TexLerp(acc, s, w.x / (wsum + w.x));
+        wsum += w.x;
+    }
+    if (w.y > 0.05)
+    {
+        vec2 uv = vec2(P.x * sg.y, P.z) * inv;
+        TexSample s = TexFetch(L_ROCK, uv, vec2(dPdx.x * sg.y, dPdx.z) * inv, vec2(dPdy.x * sg.y, dPdy.z) * inv);
+        vec3 t = vec3(s.n.x * sg.y, s.n.y, 0.0);
+        t = vec3(t.xy + Ng.xz, sqrt(max(1.0 - dot(s.n, s.n), 0.0)) * Ng.y);
+        nsum += t.xzy * w.y;
+        acc = TexLerp(acc, s, w.y / (wsum + w.y));
+        wsum += w.y;
+    }
+    if (w.z > 0.05)
+    {
+        vec2 uv = vec2(-P.x * sg.z, P.y) * inv;
+        TexSample s = TexFetch(L_ROCK, uv + vec2(0.71, 0.53), vec2(-dPdx.x * sg.z, dPdx.y) * inv, vec2(-dPdy.x * sg.z, dPdy.y) * inv);
+        vec3 t = vec3(-s.n.x * sg.z, s.n.y, 0.0);
+        t = vec3(t.xy + Ng.xy, sqrt(max(1.0 - dot(s.n, s.n), 0.0)) * Ng.z);
+        nsum += t.xyz * w.z;
+        acc = TexLerp(acc, s, w.z / (wsum + w.z));
+        wsum += w.z;
+    }
+    N = wsum > 0.0 ? normalize(nsum) : Ng;
+    return acc;
+}
+
+// Large-scale tone changes on top of the scans (the scans repeat every few
+// metres; without this the terrain looks uniform from a distance).
+float MacroTone(vec2 xz)
+{
+    return 0.86 + 0.28 * (0.5 + 0.5 * ErFbm(xz + vec2(91.0), 0.008, 3));
+}
+
+// Pushes layer weights like painting on top: `a` of `layer` covers the rest.
+void Cover(inout float W[6], int layer, float a)
+{
+    for (int i = 0; i < kLayers; ++i) W[i] *= 1.0 - a;
+    W[layer] += a;
+}
+
+Surface TexturedSurface(vec3 P, vec3 Ng, float h01, float slope, float dh, float wet,
+                        float wRockEdge, float stones, vec3 dPdx, vec3 dPdy)
+{
+    vec2  xz     = P.xz;
+    float patchN = ErFbm(xz, 0.012, 2);
+    float tuft   = ErFbm(xz + 50.0, 0.09, 2);
+
+    // ── Layer weights: the same rules as the procedural palette ──
+    float W[6] = float[6](1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+
+    float dryness = clamp(smoothstep(0.12, 0.60, h01) + smoothstep(0.08, 0.30, slope) * 0.45
+                        + patchN * 0.35 + tuft * 0.15, 0.0, 1.0);
+    Cover(W, L_DIRT, smoothstep(0.16, 0.46, slope + 0.10 * patchN) + 0.15 * smoothstep(0.55, 0.9, dryness));
+    float wSnow = smoothstep(0.80, 0.90, h01 + 0.05 * patchN) * (1.0 - smoothstep(0.25, 0.45, slope));
+    Cover(W, L_SNOW, wSnow);
+
+    float tint    = clamp(u_ErosionTint, 0.0, 1.0);
+    float eroded  = smoothstep(0.04, 0.60, -dh) * tint;
+    float deposit = smoothstep(0.02, 0.40,  dh) * tint;
+    Cover(W, L_DIRT, eroded);
+    Cover(W, L_SAND, deposit);
+    Cover(W, L_GRAVEL, stones);
+    Cover(W, L_ROCK, wRockEdge);
+
+    // ── Fetch the layers that show ──
+    vec2 dxz = dPdx.xz, dyz = dPdy.xz;
+    TexSample S[6];
+    vec3  rockN = Ng;
+    float score[6];
+    float best  = -1.0;
+    for (int i = 0; i < kLayers; ++i)
+    {
+        score[i] = -1.0;
+        if (W[i] < 0.01) continue;
+        S[i] = (i == L_ROCK) ? RockTriplanar(P, Ng, dPdx, dPdy, rockN) : TexTop(i, xz, dxz, dyz);
+        // Height blend: where two layers meet, the higher texels of each win
+        // (sand settles between stones, grass grows over dirt from its tufts).
+        score[i] = W[i] + u_TexHeightBlend * 0.5 * S[i].height;
+        best = max(best, score[i]);
+    }
+
+    // ── Colour: each scan rescaled to its palette colour ──
+    vec3 target[6];
+    target[L_GRASS]  = mix(kGrassLush, kGrassDry, dryness);        // lush low, dry high
+    target[L_DIRT]   = mix(kTopsoil, kSubsoil, eroded);            // reddish where the water cut in
+    // Rock: the procedural rock (jointed blocks with their own tones, layers
+    // and rain streaks on steep faces, iron stains, lichen) is the target, so
+    // the large-scale structure stays and the scan adds the grain.
+    Surface procRock;
+    if (score[L_ROCK] >= 0.0)
+    {
+        procRock = RockSurface(P, Ng, wet);
+        target[L_ROCK] = procRock.albedo;
+    }
+    target[L_SAND]   = mix(kSilt, kSand, smoothstep(0.3, 1.5, dh)); // fine silt thin, sand thick
+    target[L_SNOW]   = kSnow;
+    target[L_GRAVEL] = mix(kRockMid, kTopsoil, 0.4);
+    // The average moves to the palette colour. The scan's brightness detail
+    // multiplies it; the scan's colour deviations from its average (orange
+    // stones in the grass, moss on the rock) are added on top, scaled by the
+    // brightness ratio and by how much of the scan's own colour the layer
+    // keeps (rock: little, its colour comes from the procedural rock).
+    const vec3  kLum = vec3(0.2126, 0.7152, 0.0722);
+    const float kChroma[6] = float[6](1.0, 0.8, 0.25, 0.8, 0.5, 0.6);
+    for (int i = 0; i < kLayers; ++i)
+        if (score[i] >= 0.0)
+        {
+            vec3  m    = u_TexMean[i];
+            float mL   = max(dot(m, kLum), 1e-4);
+            float aL   = dot(S[i].albedo, kLum);
+            vec3  chroma = (S[i].albedo - m) - vec3(aL - mL);
+            float k    = dot(target[i], kLum) / mL;
+            vec3  matched = max(target[i] * (aL / mL) + chroma * k * kChroma[i], vec3(0.0));
+            S[i].albedo = mix(S[i].albedo, matched, u_TexColorMatch);
+        }
+    // The scans' roughness maps are made for close-ups (wet mud 0.5); seen from
+    // metres away dry ground has no sheen, so only the top of the range is used.
+    for (int i = 0; i < kLayers; ++i)
+        if (score[i] >= 0.0 && i != L_SNOW)
+            S[i].rough = mix(0.72, 1.0, S[i].rough);
+    // Rills down the slope on eroded ground (axis-aligned blend, see SoilSurface).
+    if (score[L_DIRT] >= 0.0 && eroded > 0.0)
+    {
+        float rillZ = ErNoise(vec2(xz.x * 0.45, xz.y * 0.08));
+        float rillX = ErNoise(vec2(xz.y * 0.45, xz.x * 0.08));
+        float rill  = mix(rillX, rillZ, DownhillAlongZ(Ng)) * 2.0 - 1.0;
+        S[L_DIRT].albedo *= 1.0 + 0.14 * rill * eroded;
+    }
+
+    // ── Blend ──
+    const float kDepth = 0.2;
+    Surface s;
+    s.albedo = vec3(0.0);
+    s.roughness = 0.0;
+    vec2  ntop  = vec2(0.0);
+    float wTop  = 0.0, wRock = 0.0, wsum = 0.0;
+    for (int i = 0; i < kLayers; ++i)
+    {
+        if (score[i] < 0.0) continue;
+        float b = max(score[i] - (best - kDepth), 0.0);
+        if (b <= 0.0) continue;
+        s.albedo    += S[i].albedo * b;
+        s.roughness += S[i].rough * b;
+        if (i == L_ROCK) wRock += b;
+        else { ntop += S[i].n * b; wTop += b; }
+        wsum += b;
+    }
+    s.albedo    /= wsum;
+    s.roughness /= wsum;
+    vec3 Ntop = wTop > 0.0 ? TopNormal(ntop / wTop, Ng) : Ng;
+    if (wRock > 0.0)
+        rockN = normalize(rockN + 0.6 * (procRock.normal - Ng)); // keep the block facets
+    s.normal  = normalize(mix(Ntop, rockN, wRock / wsum));
+
+    // Snow keeps its own glossier sheen; the scans' roughness is for dry ground.
+    s.roughness = clamp(mix(s.roughness, 0.55, W[L_SNOW] * 0.5), 0.3, 1.0);
+
+    s.albedo *= MacroTone(xz);
+    s.ao      = 1.0;
+    return s;
+}
+
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 void main()
@@ -231,6 +502,10 @@ void main()
     float h01   = clamp(P.y / max(u_HeightScale, 0.0001), 0.0, 1.0);
 
     g_PixelFootprint = max(length(fwidth(P)), 1e-4);
+    // Derivatives here, in uniform control flow; the texture fetches below
+    // happen inside branches and use them through textureGrad.
+    vec3 dPdx = dFdx(P);
+    vec3 dPdy = dFdy(P);
 
     float wet  = clamp(v_TerrainData.y, 0.0, 1.0);
     float dh   = v_TerrainData.z;
@@ -250,12 +525,20 @@ void main()
     float wRock = max(max(bare, stones), cliff);
 
     Surface s;
-    if (wRock < 0.999)
+    if (u_UseTextures)
+    {
+        // Stones over thin soil become the gravel layer; bedrock and cliffs the
+        // rock layer. The noise breaks up the grid steps of the per-vertex mask.
+        float rockEdge = smoothstep(0.32, 0.68, max(bare, cliff) + 0.45 * (ErNoise(P.xz * 0.45) - 0.5));
+        s = TexturedSurface(P, Ng, h01, slope, dh, wet, rockEdge, smoothstep(0.2, 0.8, stones), dPdx, dPdy);
+        wRock = rockEdge;
+    }
+    else if (wRock < 0.999)
         s = SoilSurface(P, Ng, h01, slope, dh);
     else
         s = Surface(vec3(0.0), Ng, 0.9, 1.0);
 
-    if (wRock > 0.003)
+    if (!u_UseTextures && wRock > 0.003)
     {
         Surface r = RockSurface(P, Ng, wet);
         // Rock pokes through the soil from its high points first, and the
