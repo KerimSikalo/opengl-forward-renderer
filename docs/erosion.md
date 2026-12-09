@@ -37,7 +37,7 @@ The integration touches no engine code (`src/`). It consists of:
 
 Because the API is plain C (opaque `PrsErosion*` handle, `float` arrays),
 the DLL does not depend on the compiler used for the engine. The scene checks
-`prs_erosion_api_version()` against the header (currently version 2) and
+`prs_erosion_api_version()` against the header (currently version 5) and
 refuses to start on a mismatch, so an old DLL cannot be used with a new
 header by accident.
 
@@ -66,17 +66,19 @@ cmake -S . -B build -DPRS_EROSION_SDK=<install prefix>
 
 ## What happens each frame
 
-1. `prs_erosion_step(sim, stepsPerFrame)` - N simulation steps on the CPU,
+1. With the rain brush held down, `prs_erosion_set_rain_brush` moves the
+   brush under the cursor (otherwise it is switched off); see *Rain brush*.
+2. `prs_erosion_step(sim, stepsPerFrame)` - N simulation steps on the CPU,
    on `Threads` OpenMP threads (`prs_erosion_set_threads`; 2 at the default 256² grid, set per grid size), each
    running AVX2 SIMD (8 cells per instruction; SSE2 on CPUs without AVX2).
-2. Terrain heights (`prs_erosion_terrain`) are copied back into the
+3. Terrain heights (`prs_erosion_terrain`) are copied back into the
    `TerrainHeightfield` (same row-major `z * W + x` layout, Y-up, world units).
-3. `TerrainGenerator::RebuildDerivedData` recomputes normals, slope and
+4. `TerrainGenerator::RebuildDerivedData` recomputes normals, slope and
    material zones, `TerrainMeshBuilder::BuildMeshData` builds the vertices,
    and the terrain VBO is rewritten with `glBufferSubData`. The scene creates
    its own `GL_DYNAMIC_DRAW` `MeshBuffer`s and reads their VBO ids from the
    VAO once, so no engine change is needed for per-frame updates.
-4. The water mesh (same grid, indices and `TerrainVertex` layout, drawn with
+5. The water mesh (same grid, indices and `TerrainVertex` layout, drawn with
    `terrain.vert` + `erosion_water.frag`) is placed at `b + d` with normals of
    the water surface. Water thinner than *Min visible depth* is pushed under
    the terrain and discarded in the shader, so the rain film on slopes is
@@ -109,6 +111,9 @@ stretched to the full range per map), so *Plains* stays low and flat and
 | | Eye height | Above the ground, default 1.7 (a person); higher = a lookout tower |
 | | Figure size, Map marker | Size of the figure seen from the free camera (default 3x); yellow diamond above it, the same size on screen at any distance |
 | | Walk (WASD), speed | WASD walks the observer over the ground in the view (Shift x3); off = it only turns |
+| Rain brush | Rain under the mouse (`R`) | Brush mode: frees the mouse; holding the left button rains on the ring under the cursor (after `TAB`: under the screen centre). Turns placing the observer off (and `P` turns the brush off) |
+| | Radius | Ring radius in world units (default 15) |
+| | Intensity | Water height added per second inside the ring (default 0.5, i.e. 100x the default map-wide *Rain*) |
 | Terrain | Generator | *Landforms (PRS DLL)* (default, sliders below) or *Engine generator* (the renderer's `TerrainGenerator`, seed only). Restarts the simulation |
 | | Preset | Fills the sliders: *Mixed* (default), *Mountains*, *Plains*, *Hills*, *River valleys*, *Karst depressions*; shows *Custom* once a slider is moved |
 | | Mountains | Share of the map under sharp ridged mountains and their height |
@@ -181,6 +186,34 @@ free camera to where it was.
   `terrain.vert` and `erosion_observer.frag`, which reuses the terrain
   lighting, so they get the sun, cascaded shadows (the figure casts one) and
   fog. Both are hidden in the view. The cost is negligible.
+
+---
+
+## Rain brush
+
+*Rain under the mouse* (`R`) lets you rain on one spot: hold the left
+button over the terrain and water falls on the ring under the cursor, runs
+down the slopes and erodes them; release it and the rain stops. It works
+from the free camera and from the observer's eyes (there the left button
+rains instead of turning the view; the right button and the arrows still
+turn it).
+
+![](img/erosion_rain_brush.jpg)
+
+- **In the simulation**: `prs_erosion_set_rain_brush(sim, x, y, radius,
+  rate)` (API version 5) is one more water source next to the permanent
+  ones (`prs_erosion_add_source`, the river's source); every cell inside the
+  circle gets `rate` of water height per second, in the same rain kernels
+  (sequential, SIMD and OpenMP; results stay bit-identical for every thread
+  count). The scene calls it every frame before the step: at the cursor
+  while the button is held, rate 0 otherwise. `prs_erosion_reset` and the
+  river scenario switch it off. Water is added only while the simulation
+  runs.
+- **Aiming**: the same ray as for placing the observer (cursor, or screen
+  centre with the mouse captured), converted from world units to cells.
+- **Display**: the ring is drawn on the terrain (72 points at the ground
+  height under them) and ~300 drops fall through a column above it, both as
+  an ImGui overlay; they are not hidden behind hills.
 
 ---
 
