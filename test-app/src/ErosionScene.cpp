@@ -798,6 +798,9 @@ void ErosionScene::OnUpdate(float deltaTime, IInputProvider& input)
     if (!m_sim || !m_terrainBuffer)
         return;
 
+    // Before the step, so the water lands in this frame's step.
+    UpdateRainBrush(deltaTime, input);
+
     if (m_running)
     {
         prs_erosion_set_params(m_sim.get(), &m_params);
@@ -939,7 +942,10 @@ void ErosionScene::UpdateObserver(float deltaTime, IInputProvider& input)
     // Turning placing on frees the mouse, so the cursor shows at once
     // (TAB captures it again; then the screen centre is used, see below).
     if (m_observerPicking && !m_pickingBefore)
+    {
         input.SetMouseCaptured(false);
+        m_brushOn = m_brushOnBefore = false; // the left button places now
+    }
     m_pickingBefore = m_observerPicking;
     m_mouseCaptured = input.IsMouseCaptured();
 
@@ -983,7 +989,7 @@ void ErosionScene::UpdateObserver(float deltaTime, IInputProvider& input)
 
         // Street-View drag: the left button grabs the picture, so the view
         // turns the opposite way, by the angle the cursor moved over.
-        if (!m_observerPicking && !input.IsMouseCaptured() && !io.WantCaptureMouse && io.MouseDown[0] &&
+        if (!m_observerPicking && !m_brushOn && !input.IsMouseCaptured() && !io.WantCaptureMouse && io.MouseDown[0] &&
             io.DisplaySize.y > 0.0f)
         {
             const float degPerPixel = cam.GetFOV() / io.DisplaySize.y;
@@ -1075,8 +1081,160 @@ void ErosionScene::UpdateObserver(float deltaTime, IInputProvider& input)
     }
 }
 
+void ErosionScene::UpdateRainBrush(float deltaTime, IInputProvider& input)
+{
+    Camera&        cam = GetCamera();
+    const ImGuiIO& io  = ImGui::GetIO();
+    const int      W   = prs_erosion_width(m_sim.get());
+    const int      H   = prs_erosion_height(m_sim.get());
+    const float    ww  = m_genSettings.worldWidth;
+    const float    wh  = m_genSettings.worldHeight;
+    const erosion_observer::Grid ground{prs_erosion_terrain(m_sim.get()), W, H, ww, wh};
+
+    if (input.IsKeyPressed(GLFW_KEY_R))
+        m_brushOn = !m_brushOn;
+    // Turning the brush on frees the mouse (like placing the observer) and
+    // stops placing, so the left button only rains.
+    if (m_brushOn && !m_brushOnBefore)
+    {
+        input.SetMouseCaptured(false);
+        m_observerPicking = m_pickingBefore = false;
+    }
+    m_brushOnBefore = m_brushOn;
+    m_mouseCaptured = input.IsMouseCaptured();
+
+    m_brushHitValid = false;
+    if (m_brushOn && (m_mouseCaptured || !io.WantCaptureMouse))
+    {
+        glm::vec2 ndc(0.0f);
+        if (!m_mouseCaptured && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+            ndc = {2.0f * io.MousePos.x / io.DisplaySize.x - 1.0f, 1.0f - 2.0f * io.MousePos.y / io.DisplaySize.y};
+        glm::vec3 origin, dir;
+        erosion_observer::ScreenRay(glm::inverse(cam.GetViewProjection()), ndc, origin, dir);
+        m_brushHitValid = erosion_observer::RayHitTerrain(ground, origin, dir, 4000.0f, m_brushHit);
+    }
+    // InputManager reports no button over the UI (and passes it when captured).
+    m_brushRaining = m_brushHitValid && input.IsMouseButtonDown(GLFW_MOUSE_BUTTON_LEFT);
+
+    // World -> cell coordinates (grid points span the whole domain).
+    const float cellX = ww / static_cast<float>(W - 1);
+    const float cellZ = wh / static_cast<float>(H - 1);
+    if (m_brushRaining)
+        prs_erosion_set_rain_brush(m_sim.get(), (m_brushHit.x / ww + 0.5f) * static_cast<float>(W - 1),
+                                   (m_brushHit.z / wh + 0.5f) * static_cast<float>(H - 1),
+                                   m_brushRadius / std::min(cellX, cellZ), m_brushRate);
+    else
+        prs_erosion_set_rain_brush(m_sim.get(), 0.0f, 0.0f, 0.0f, 0.0f);
+
+    // Drops (display only): fall through a cylinder above the disc and start
+    // again at the top when they reach the ground.
+    auto random01 = [this] {
+        m_dropSeed = m_dropSeed * 1664525u + 1013904223u;
+        return static_cast<float>(m_dropSeed >> 8) * (1.0f / 16777216.0f);
+    };
+    const float top = std::max(15.0f, m_brushRadius);
+    auto respawn = [&](glm::vec3& p, bool anyHeight) {
+        const float a = 6.2831853f * random01();
+        const float r = m_brushRadius * std::sqrt(random01());
+        p.x = m_brushHit.x + r * std::cos(a);
+        p.z = m_brushHit.z + r * std::sin(a);
+        p.y = ground.Sample(p.x, p.z) + top * (anyHeight ? random01() : 1.0f);
+    };
+    constexpr int   kDrops    = 300;
+    constexpr float kDropFall = 45.0f; // [world units / s]
+    if (!m_brushRaining)
+        m_drops.clear();
+    else if (m_drops.size() != kDrops)
+    {
+        m_drops.resize(kDrops);
+        for (glm::vec3& p : m_drops)
+            respawn(p, true);
+    }
+    else
+    {
+        for (glm::vec3& p : m_drops)
+        {
+            p.y -= kDropFall * deltaTime;
+            // A drop outside the moved disc, or on the ground, starts again.
+            const glm::vec2 off(p.x - m_brushHit.x, p.z - m_brushHit.z);
+            if (p.y < ground.Sample(p.x, p.z) || glm::dot(off, off) > m_brushRadius * m_brushRadius)
+                respawn(p, glm::dot(off, off) > m_brushRadius * m_brushRadius);
+        }
+    }
+}
+
+void ErosionScene::DrawRainBrushOverlay()
+{
+    if (!m_brushOn || !m_brushHitValid || !m_sim)
+        return;
+    const Camera&  cam = GetCamera();
+    const ImGuiIO& io  = ImGui::GetIO();
+    const glm::mat4 vp = cam.GetViewProjection();
+    ImDrawList*    draw = ImGui::GetForegroundDrawList();
+    const erosion_observer::Grid ground{prs_erosion_terrain(m_sim.get()), prs_erosion_width(m_sim.get()),
+                                        prs_erosion_height(m_sim.get()), m_genSettings.worldWidth,
+                                        m_genSettings.worldHeight};
+    // World -> screen pixels; false behind the camera.
+    auto toScreen = [&](glm::vec3 p, ImVec2& out) {
+        const glm::vec4 c = vp * glm::vec4(p, 1.0f);
+        if (c.w <= 1e-3f)
+            return false;
+        out = {(c.x / c.w * 0.5f + 0.5f) * io.DisplaySize.x, (0.5f - c.y / c.w * 0.5f) * io.DisplaySize.y};
+        return true;
+    };
+
+    // Ring lying on the terrain (it follows the ground under it).
+    const ImU32 ink  = m_brushRaining ? IM_COL32(120, 200, 255, 255) : IM_COL32(230, 240, 255, 220);
+    const ImU32 halo = IM_COL32(0, 0, 0, 160);
+    constexpr int kSegments = 72;
+    ImVec2 pts[kSegments];
+    int    n = 0;
+    for (int i = 0; i < kSegments; ++i)
+    {
+        const float a = 6.2831853f * static_cast<float>(i) / kSegments;
+        glm::vec3   p(m_brushHit.x + m_brushRadius * std::cos(a), 0.0f, m_brushHit.z + m_brushRadius * std::sin(a));
+        p.y = ground.Sample(p.x, p.z) + 0.3f;
+        if (toScreen(p, pts[n]))
+            ++n;
+    }
+    if (n == kSegments)
+    {
+        draw->AddPolyline(pts, n, halo, ImDrawFlags_Closed, 4.0f);
+        draw->AddPolyline(pts, n, ink, ImDrawFlags_Closed, 2.0f);
+    }
+    ImVec2 centre;
+    if (toScreen(m_brushHit + glm::vec3(0.0f, 0.3f, 0.0f), centre))
+        draw->AddCircleFilled(centre, 3.0f, ink);
+
+    // Falling drops as short streaks.
+    const float streak = 0.1f * std::max(15.0f, m_brushRadius);
+    for (const glm::vec3& p : m_drops)
+    {
+        ImVec2 a, b;
+        if (toScreen(p, a) && toScreen(p + glm::vec3(0.0f, streak, 0.0f), b))
+            draw->AddLine(a, b, IM_COL32(170, 210, 255, 150), 1.5f);
+    }
+
+    if (!m_mouseCaptured)
+    {
+        const char* hint = m_brushRaining ? "Raining" : "Hold the left button to rain";
+        const ImVec2 m   = io.MousePos;
+        draw->AddText({m.x + 17.0f, m.y + 13.0f}, halo, hint);
+        draw->AddText({m.x + 16.0f, m.y + 12.0f}, ink, hint);
+    }
+}
+
 void ErosionScene::OnImGuiRender()
 {
+    DrawRainBrushOverlay();
+    // Crosshair for the brush with the mouse captured (same as for placing).
+    if (m_brushOn && m_mouseCaptured)
+    {
+        ImDrawList*  draw = ImGui::GetForegroundDrawList();
+        const ImVec2 c(0.5f * ImGui::GetIO().DisplaySize.x, 0.5f * ImGui::GetIO().DisplaySize.y);
+        draw->AddCircle(c, 6.0f, IM_COL32(0, 0, 0, 200), 16, 4.0f);
+        draw->AddCircle(c, 6.0f, IM_COL32(120, 200, 255, 255), 16, 2.0f);
+    }
     if (!m_observerPicking)
         return;
     ImDrawList*  draw = ImGui::GetForegroundDrawList();
@@ -1200,6 +1358,32 @@ void ErosionScene::OnTerrainTabUI()
         ImGui::Text("Ground %.2f, water %.2f", m_observerGround, m_observerWater);
         ImGui::TextWrapped("In the view: drag with the left button, hold the right button or press TAB "
                            "to look around; arrow keys turn, the mouse wheel zooms.");
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+    }
+
+    // ── Rain brush ───────────────────────────────────────────────────────────
+    if (SectionHeader("Rain brush"))
+    {
+        ImGui::Checkbox("Rain under the mouse (R)##rb", &m_brushOn);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Frees the mouse; hold the left button over the terrain to rain on the\n"
+                              "ring under the cursor. After TAB (mouse captured) the screen centre aims.\n"
+                              "Water is added only while the simulation runs.");
+        ImGui::SliderFloat("Radius##rb", &m_brushRadius, 2.0f, 80.0f, "%.0f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("World units (the domain is %.0f across).", m_genSettings.worldWidth);
+        ImGui::SliderFloat("Intensity##rb", &m_brushRate, 0.05f, 5.0f, "%.2f /s", ImGuiSliderFlags_Logarithmic);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Water height added per second on the disc (Rain in the Water\n"
+                              "section is the same quantity over the whole map, default 0.005).");
+        ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
+        if (!m_brushOn)
+            ImGui::TextUnformatted("Off");
+        else if (m_brushRaining)
+            ImGui::Text("Raining at %.0f, %.0f%s", m_brushHit.x, m_brushHit.z, m_running ? "" : " (paused: no water)");
+        else
+            ImGui::TextUnformatted(m_brushHitValid ? "Hold the left button" : "Point at the terrain");
         ImGui::PopStyleColor();
         ImGui::Spacing();
     }

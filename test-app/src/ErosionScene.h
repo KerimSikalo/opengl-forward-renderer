@@ -84,6 +84,11 @@ private:
     void SetObserverView(bool on);
     /// Moves the figure to a world point on the ground (clamped to the domain).
     void PlaceObserver(glm::vec3 point);
+    /// Rain brush: where the cursor (or the crosshair) hits the terrain;
+    /// sets prs_erosion_set_rain_brush before the simulation step.
+    void UpdateRainBrush(float deltaTime, IInputProvider& input);
+    /// Ring on the terrain and falling drops (ImGui overlay).
+    void DrawRainBrushOverlay();
 
     // ── Terrain generation (initial state) ───────────────────────────────────
     TerrainGenerationSettings     m_genSettings;
@@ -217,6 +222,20 @@ private:
     // Free-fly camera saved on entering the view, restored on leaving it.
     glm::vec3 m_flyPos{0.0f};
     float     m_flyYaw = 0.0f, m_flyPitch = 0.0f, m_flyFov = 60.0f;
+
+    // ── Rain brush ───────────────────────────────────────────────────────────
+    // Holding the left button rains on a disc of the terrain under the cursor
+    // (prs_erosion_set_rain_brush, API v5); with the mouse captured the
+    // crosshair in the screen centre aims.
+    bool      m_brushOn        = false;   ///< Brush mode (R)
+    bool      m_brushOnBefore  = false;   ///< Last frame (frees the mouse once)
+    float     m_brushRadius    = 15.0f;   ///< [world units]
+    float     m_brushRate      = 0.5f;    ///< Water height per second on the disc
+    bool      m_brushHitValid  = false;
+    glm::vec3 m_brushHit       {0.0f};
+    bool      m_brushRaining   = false;   ///< Button held over the terrain this frame
+    std::vector<glm::vec3> m_drops;       ///< Falling drops (world), only drawn
+    uint32_t  m_dropSeed       = 12345u;
 
     // ── Stats (last frame) ───────────────────────────────────────────────────
     double m_simMsPerStep = 0.0;

@@ -51,8 +51,9 @@ extern "C" {
  *    (thermalEnabled, talusAngleDeg, thermalRate); stari programi moraju se
  *    ponovo prevesti s novim headerom.
  * 4: generator terena po oblicima reljefa (PrsTerrainSettings,
- *    prs_erosion_generate_terrain); ostatak API-ja nepromijenjen. */
-#define PRS_EROSION_API_VERSION 4
+ *    prs_erosion_generate_terrain); ostatak API-ja nepromijenjen.
+ * 5: kiša četkicom (prs_erosion_set_rain_brush); ostatak API-ja nepromijenjen. */
+#define PRS_EROSION_API_VERSION 5
 
 /* Vrijednost u polju stijene koja znači "u ovoj ćeliji nema stijene"
  * (najmanji konačan float, -FLT_MAX). */
@@ -190,6 +191,15 @@ PRS_EROSION_API void prs_erosion_get_params(const PrsErosion* sim, PrsErosionPar
  * poluprečnika `radius` (u ćelijama) oko (x, y). Vraća 1 ako uspije. */
 PRS_EROSION_API int  prs_erosion_add_source(PrsErosion* sim, int x, int y, float radius, float rate);
 PRS_EROSION_API void prs_erosion_clear_sources(PrsErosion* sim);
+
+/* Kiša četkicom (od verzije 5): kao jedan izvor, `rate` visine vode u sekundi
+ * svakoj ćeliji unutar kruga poluprečnika `radius` (u ćelijama) oko (x, y)
+ * (u ćelijama, zaokruženo na najbližu), u svakom koraku dok se ne promijeni.
+ * Za kišu ispod miša: program je pomjera ili gasi u svakom frejmu.
+ * rate <= 0 ili radius <= 0 je gasi. Postoji samo jedna, ne briše izvore
+ * (prs_erosion_add_source, izvor rijeke), a prs_erosion_reset i
+ * prs_erosion_setup_river je gase. Vraća 1 ako uspije. */
+PRS_EROSION_API int  prs_erosion_set_rain_brush(PrsErosion* sim, float x, float y, float radius, float rate);
 
 /* ── Stijena (bedrock) ──────────────────────────────────────────────────── */
 

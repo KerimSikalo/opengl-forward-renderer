@@ -20,13 +20,14 @@ EXPORTS
     prs_erosion_sediment @19
     prs_erosion_set_bedrock @20
     prs_erosion_set_params @21
-    prs_erosion_set_soil_depth @22
-    prs_erosion_set_threads @23
-    prs_erosion_set_uniform_soil @24
-    prs_erosion_setup_river @25
-    prs_erosion_step @26
-    prs_erosion_terrain @27
-    prs_erosion_velocity_x @28
-    prs_erosion_velocity_y @29
-    prs_erosion_water @30
-    prs_erosion_width @31
+    prs_erosion_set_rain_brush @22
+    prs_erosion_set_soil_depth @23
+    prs_erosion_set_threads @24
+    prs_erosion_set_uniform_soil @25
+    prs_erosion_setup_river @26
+    prs_erosion_step @27
+    prs_erosion_terrain @28
+    prs_erosion_velocity_x @29
+    prs_erosion_velocity_y @30
+    prs_erosion_water @31
+    prs_erosion_width @32
